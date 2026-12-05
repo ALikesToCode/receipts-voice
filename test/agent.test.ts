@@ -1,0 +1,205 @@
+import { describe, expect, it } from "vitest";
+import { CallSession, receiptCode, SentenceSplitter } from "../src/agent";
+import { BLOCKED_LINE } from "../src/gate";
+import type { ChatMessage, Llm, LlmEvent, ToolSpec } from "../src/llm";
+import { memorySql, MONDAY } from "./helpers";
+
+/** A model that plays back scripted steps, one step per call to stream(). */
+class ScriptedLlm implements Llm {
+  calls: ChatMessage[][] = [];
+  constructor(private steps: Array<LlmEvent[] | ((messages: ChatMessage[]) => LlmEvent[])>) {}
+  async *stream(messages: ChatMessage[], _tools: ToolSpec[], signal: AbortSignal): AsyncIterable<LlmEvent> {
+    this.calls.push(structuredClone(messages));
+    const step = this.steps.shift();
+    if (!step) {
+      yield { type: "text", text: "Okay." };
+      return;
+    }
+    const events = typeof step === "function" ? step(messages) : step;
+    for (const event of events) {
+      if (signal.aborted) throw new DOMException("aborted", "AbortError");
+      await Promise.resolve();
+      yield event;
+    }
+  }
+}
+
+function lastTool(messages: ChatMessage[]): Record<string, any> {
+  const m = [...messages].reverse().find((x) => x.role === "tool");
+  return JSON.parse(m && m.role === "tool" ? m.content : "{}");
+}
+
+const call = (name: string, args: Record<string, unknown> = {}): LlmEvent => ({
+  type: "tool_calls",
+  calls: [{ id: `call_${name}`, name, arguments: JSON.stringify(args) }],
+});
+
+/** "Tuesday, December 8 at 9:00 AM" -> "Tuesday at 9:00 AM" */
+const short = (when: string) => when.replace(/, \w+ \d+ at/, " at");
+
+async function startCall(llm: Llm) {
+  const sql = memorySql();
+  const sent: Array<Record<string, unknown>> = [];
+  const session = new CallSession({ sql, llm, send: (m) => sent.push(m), now: () => MONDAY, endDelayMs: 0 });
+  await session.handle(JSON.stringify({ type: "setup", callSid: "CA-test-1", from: "+15551234567" }));
+  const spoken = () => sent.filter((m) => m.type === "text").map((m) => m.token).join("");
+  const say = (text: string) => session.handle(JSON.stringify({ type: "prompt", voicePrompt: text, last: true }));
+  return { sql, sent, session, spoken, say };
+}
+
+/** Find a Tuesday opening, book it, then speak whatever `reply` returns. */
+function bookingScript(reply: (result: Record<string, any>, when: string) => string) {
+  let when = "";
+  return new ScriptedLlm([
+    [call("find_openings", { day: "tuesday" })],
+    (messages) => {
+      const first = lastTool(messages).openings[0];
+      when = first.when;
+      return [call("book_appointment", { patient_name: "Ana Lima", slot_id: first.slot_id, reason: "cleaning" })];
+    },
+    (messages) => [{ type: "text", text: reply(lastTool(messages), when) }],
+  ]);
+}
+
+describe("SentenceSplitter", () => {
+  it("releases whole sentences and keeps the rest", () => {
+    const s = new SentenceSplitter();
+    expect(s.push("You're booked for 10:30 AM. Anything")).toEqual(["You're booked for 10:30 AM."]);
+    expect(s.push(" else? Bye")).toEqual(["Anything else?"]);
+    expect(s.flush()).toBe("Bye");
+  });
+});
+
+describe("CallSession", () => {
+  it("sets up a call with a receipt code and the demo patient", async () => {
+    const { sql, session } = await startCall(new ScriptedLlm([]));
+    const code = await receiptCode("CA-test-1");
+    expect(session.callId).toBe(code);
+    expect(code).toMatch(/^[ACDEFHJKMNPRTUVWXY3479]{4}$/);
+    expect(sql.all(`SELECT from_tail FROM calls WHERE id = ?`, code)).toEqual([{ from_tail: "67" }]);
+    expect(sql.all(`SELECT patient FROM bookings WHERE call_id = ? AND id = 'B-1001'`, code)).toEqual([
+      { patient: "Sam Rivera" },
+    ]);
+  });
+
+  it("gives a new code when another call already has this one", async () => {
+    const sql = memorySql();
+    const taken = await receiptCode("CA-test-1");
+    sql.run(`INSERT INTO calls (id, call_sid, started_at) VALUES (?, 'CA-other', ?)`, taken, MONDAY.getTime());
+    const session = new CallSession({ sql, llm: new ScriptedLlm([]), send: () => {}, now: () => MONDAY });
+    await session.handle(JSON.stringify({ type: "setup", callSid: "CA-test-1" }));
+    expect(session.callId).not.toBe(taken);
+    expect(session.callId).toBe(await receiptCode("CA-test-1#1"));
+  });
+
+  it("speaks a booking claim the checker verified", async () => {
+    const llm = bookingScript((result, when) => {
+      expect(result.check.verdict).toBe("verified");
+      return `You're booked for ${short(when)}. See you then.`;
+    });
+    const { sql, spoken, sent, say } = await startCall(llm);
+    await say("Can I book a cleaning on Tuesday? My name is Ana Lima.");
+    expect(spoken()).toMatch(/^You're booked for Tuesday at \d+(:\d\d)? [AP]M\. See you then\. $/);
+    expect(sent.at(-1)).toEqual({ type: "text", token: "", last: true });
+    expect(sql.all(`SELECT kind, decision FROM gate`)).toEqual([{ kind: "book", decision: "allowed" }]);
+  });
+
+  it("blocks a model that claims a booking the records do not show", async () => {
+    const llm = bookingScript((result, when) => {
+      expect(result.check.verdict).toBe("failed");
+      return `You're booked for ${short(when)}.`; // ignores the failed check
+    });
+    const { sql, spoken, session, say } = await startCall(llm);
+    await session.handle(JSON.stringify({ type: "dtmf", digit: "9" }));
+    expect(spoken()).toMatch(/^Test mode on\./);
+    await say("Book me a cleaning on Tuesday. Ana Lima.");
+    expect(spoken()).toContain(BLOCKED_LINE);
+    expect(spoken()).not.toMatch(/You're booked/);
+    expect(sql.all(`SELECT kind, decision FROM gate`)).toEqual([{ kind: "book", decision: "blocked" }]);
+    expect(sql.all(`SELECT verdict FROM receipts WHERE kind = 'book'`)).toEqual([{ verdict: "failed" }]);
+  });
+
+  it("in blind mode hides the check from the model, and the gate still blocks the false claim", async () => {
+    const llm = bookingScript((result, when) => {
+      expect(result.check).toBeUndefined();
+      expect(result.api_said.ok).toBe(true);
+      return `You're booked for ${short(when)}. You're all set.`;
+    });
+    const { sql, spoken, session, say } = await startCall(llm);
+    await session.handle(JSON.stringify({ type: "dtmf", digit: "9" }));
+    await session.handle(JSON.stringify({ type: "dtmf", digit: "8" }));
+    expect(spoken()).toMatch(/Blind mode on\./);
+    await say("Book me a cleaning on Tuesday. Ana Lima.");
+    expect(spoken()).toContain(BLOCKED_LINE);
+    expect(spoken().split(BLOCKED_LINE)).toHaveLength(2); // said once, though two sentences were stopped
+    expect(sql.all(`SELECT decision, spoken FROM gate`)).toEqual([
+      { decision: "blocked", spoken: BLOCKED_LINE },
+      { decision: "blocked", spoken: "" },
+    ]);
+    expect(sql.all(`SELECT verdict FROM receipts WHERE kind = 'book'`)).toEqual([{ verdict: "failed" }]);
+    await say("Thanks.");
+    const instructions = llm.calls.at(-1)![0]!;
+    expect(instructions.role === "system" && instructions.content).toMatch(/stopped these sentences[\s\S]*You're booked[\s\S]*heard nothing for it/);
+    expect(sql.all(`SELECT text FROM lines WHERE role = 'system'`)).toEqual([
+      { text: "Caller pressed 9: test mode on." },
+      { text: "Caller pressed 8: blind mode on." },
+    ]);
+  });
+
+  it("blocks a claim with the wrong time", async () => {
+    const llm = bookingScript(() => "You're booked for Tuesday at 4:30 PM.");
+    const { spoken, say } = await startCall(llm);
+    await say("Book me on Tuesday. Ana Lima.");
+    expect(spoken()).toMatch(/records don't match the time/);
+  });
+
+  it("stops talking when the caller interrupts and keeps only what was heard", async () => {
+    let round = 0;
+    let secondCall: ChatMessage[] = [];
+    const llm: Llm = {
+      async *stream(messages: ChatMessage[], _tools: ToolSpec[], signal: AbortSignal) {
+        round++;
+        if (round === 1) {
+          yield { type: "text", text: "Here are all the openings I have this week. " };
+          await new Promise((resolve) => signal.addEventListener("abort", resolve));
+          throw new DOMException("aborted", "AbortError");
+        }
+        secondCall = structuredClone(messages);
+        yield { type: "text", text: "Sure, Friday it is." };
+      },
+    };
+    const { spoken, session, say } = await startCall(llm);
+    const turn = say("What do you have?");
+    while (!spoken().includes("openings")) await new Promise((r) => setTimeout(r, 1));
+    await session.handle(JSON.stringify({ type: "interrupt", utteranceUntilInterrupt: "Here are all" }));
+    await turn;
+    expect(spoken()).not.toMatch(/trouble/);
+    await say("Just Friday please.");
+    expect(secondCall.slice(-2)).toEqual([
+      { role: "assistant", content: "Here are all" },
+      { role: "user", content: "Just Friday please." },
+    ]);
+  });
+
+  it("ignores partial prompts and ends the call when asked", async () => {
+    const llm = new ScriptedLlm([[{ type: "text", text: "Goodbye!" }, call("end_call")], [{ type: "text", text: "" }]]);
+    const { sent, say, session } = await startCall(llm);
+    await session.handle(JSON.stringify({ type: "prompt", voicePrompt: "that's", last: false }));
+    expect(llm.calls).toHaveLength(0);
+    await say("That's all, thanks.");
+    expect(sent.at(-1)).toMatchObject({ type: "end" });
+    expect(session.ended).toBe(true);
+  });
+
+  it("says sorry instead of going silent when the model fails", async () => {
+    const llm: Llm = {
+      async *stream() {
+        throw new Error("upstream 503");
+      },
+    };
+    const { spoken, sql, say } = await startCall(llm);
+    await say("Hello?");
+    expect(spoken()).toMatch(/having trouble/);
+    expect(sql.all(`SELECT text FROM lines WHERE role = 'system'`)).toEqual([{ text: "Model error: Error: upstream 503" }]);
+  });
+});
