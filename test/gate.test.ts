@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest";
+import { BookingApi, Ledger, seedCall } from "../src/clinic";
+import { BLOCKED_LINE, ClaimGate, claimKinds, classify, MISMATCH_LINE, mentionedTimes } from "../src/gate";
+import { Verifier } from "../src/verifier";
+import { memorySql, MONDAY } from "./helpers";
+
+describe("classify", () => {
+  it.each([
+    ["You're booked for Tuesday at 10:30 AM.", "book"],
+    ["I've booked you in for Friday.", "book"],
+    ["Your appointment is confirmed for Wednesday at 2 PM.", "book"],
+    ["I've moved your cleaning to Friday at 3 PM.", "move"],
+    ["Your appointment has been rescheduled.", "move"],
+    ["I've cancelled your appointment.", "cancel"],
+    ["You’re all set.", "generic"],
+    ["Done.", "generic"],
+    ["Don't worry, you're booked for Tuesday at 10:30 AM.", "book"],
+    ["You're booked for Tuesday at 9 AM, is that okay?", "book"],
+    ["I couldn't do Monday, but I've moved you to Friday.", "move"],
+    ["Your appointment is set for Tuesday at 9 AM.", "book"],
+    ["You're down for Friday at 2 PM.", "book"],
+    ["I've added you for Thursday morning.", "book"],
+  ])("treats %j as a %s claim", (sentence, kind) => {
+    expect(classify(sentence)).toBe(kind);
+  });
+
+  it.each([
+    "Should I book Tuesday at 10:30 AM?",
+    "I'll book that for you now.",
+    "Let me cancel that.",
+    "I couldn't book that slot.",
+    "That booking was not saved.",
+    "Tuesday morning is fully booked.",
+    "I have 10:30 AM or 2 PM on Tuesday.",
+    "Would you like me to move it?",
+    "Once it's confirmed, I'll let you know.",
+    "The booking tool reported success, but I don't have a verified check yet, so I can't say it's confirmed.",
+  ])("does not treat %j as a claim", (sentence) => {
+    expect(classify(sentence)).toBe("none");
+  });
+
+  it("finds every claim in a sentence", () => {
+    expect(claimKinds("I've moved your cleaning and cancelled the check-up.")).toEqual(["move", "cancel"]);
+  });
+
+  it("reads times with AM and PM", () => {
+    expect(mentionedTimes("between 9 AM and 2:30 p.m., or 12 PM")).toEqual([540, 870, 720]);
+  });
+});
+
+function world() {
+  const sql = memorySql();
+  const now = () => MONDAY;
+  sql.run(`INSERT INTO calls (id, call_sid, started_at) VALUES ('T1', 'CA1', 0)`);
+  seedCall(sql, "T1", MONDAY);
+  const ledger = new Ledger(sql, now);
+  const verifier = new Verifier(sql, ledger, now);
+  return { sql, ledger, verifier, api: new BookingApi(sql, now), gate: new ClaimGate(verifier, ledger) };
+}
+
+describe("ClaimGate", () => {
+  it("blocks a booking claim with no receipt", () => {
+    const { gate } = world();
+    const d = gate.check("T1", "You're booked for Tuesday at 10:30 AM.", [], 1);
+    expect(d.allow).toBe(false);
+    expect(d.spoken).toBe(BLOCKED_LINE);
+  });
+
+  it("allows a claim backed by a verified receipt with the right day and time", () => {
+    const { api, verifier, gate, ledger } = world();
+    const slot = ledger.openings("T1", { day: "tuesday", after: "10:30" })[0]!;
+    const r = verifier.checkBook("T1", 1, "Ana Lima", slot, api.book("T1", "Ana Lima", slot, "check-up"));
+    expect(r.verdict).toBe("verified");
+    const minutes = Number(slot.slice(11, 13)) * 60 + Number(slot.slice(14, 16));
+    const h = Math.floor(minutes / 60);
+    const said = `You're booked for Tuesday at ${h > 12 ? h - 12 : h}:${slot.slice(14, 16)} ${h >= 12 ? "PM" : "AM"}.`;
+    expect(gate.check("T1", said, [r], 1).allow).toBe(true);
+  });
+
+  it("blocks a claim whose time does not match the records", () => {
+    const { api, verifier, gate, ledger } = world();
+    const slot = ledger.openings("T1", { day: "tuesday", after: "10:30" })[0]!;
+    const r = verifier.checkBook("T1", 1, "Ana Lima", slot, api.book("T1", "Ana Lima", slot, "check-up"));
+    const d = gate.check("T1", "You're booked for Tuesday at 4 PM.", [r], 1);
+    expect(d.allow).toBe(false);
+    expect(d.spoken).toBe(MISMATCH_LINE);
+  });
+
+  it("blocks a claim backed only by a failed receipt", () => {
+    const { sql, api, verifier, gate, ledger } = world();
+    sql.run(`UPDATE calls SET chaos = 1 WHERE id = 'T1'`);
+    const slot = ledger.openings("T1", { day: "tuesday" })[0]!;
+    const r = verifier.checkBook("T1", 1, "Ana Lima", slot, api.book("T1", "Ana Lima", slot, "check-up"));
+    expect(r.verdict).toBe("failed");
+    expect(gate.check("T1", "You're all set.", [r], 1).allow).toBe(false);
+  });
+
+  it("stops backing a booking once it is cancelled", () => {
+    const { api, verifier, gate, ledger } = world();
+    const slot = ledger.openings("T1", { day: "tuesday" })[0]!;
+    const booked = verifier.checkBook("T1", 1, "Ana Lima", slot, api.book("T1", "Ana Lima", slot, "check-up"));
+    const id = booked.bookingId!;
+    const cancelled = verifier.checkCancel("T1", 2, id, api.cancel("T1", id));
+    expect(cancelled.verdict).toBe("verified");
+    expect(gate.check("T1", "You're booked for Tuesday.", [booked, cancelled], 3).allow).toBe(false);
+    expect(gate.check("T1", "I've cancelled it.", [booked, cancelled], 3).allow).toBe(true);
+  });
+
+  it("lets the agent repeat a booking it looked up", () => {
+    const { verifier, gate } = world();
+    const r = verifier.lookup("T1", 1, "sam rivera");
+    expect(r.observed.length).toBe(1);
+    expect(gate.check("T1", "You're booked for 10 AM.", [r], 1).allow).toBe(true);
+    expect(gate.check("T1", "You're booked for 11 AM.", [r], 1).allow).toBe(false);
+  });
+
+  it("blocks a sentence when any one of its claims is not backed", () => {
+    const { api, verifier, gate, ledger } = world();
+    const slot = ledger.openings("T1", { day: "tuesday" })[0]!;
+    const r = verifier.checkBook("T1", 1, "Ana Lima", slot, api.book("T1", "Ana Lima", slot, "check-up"));
+    expect(gate.check("T1", "You're all set, and I've cancelled the old one.", [r], 1).allow).toBe(false);
+  });
+
+  it("does not let one patient's booking back a claim about another patient", () => {
+    const { sql, api, verifier, gate, ledger } = world();
+    const sam = verifier.lookup("T1", 1, "sam rivera");
+    sql.run(`UPDATE calls SET chaos = 1 WHERE id = 'T1'`);
+    const slot = ledger.openings("T1", { day: "friday" })[0]!;
+    const failed = verifier.checkBook("T1", 2, "Ana Lima", slot, api.book("T1", "Ana Lima", slot, "cleaning"));
+    expect(failed.verdict).toBe("failed");
+    // Sam really is booked at 10 AM, but this sentence is about Ana.
+    expect(gate.check("T1", "Ana, you're booked for 10 AM.", [sam, failed], 2).allow).toBe(false);
+    expect(gate.check("T1", "Sam, you're booked for 10 AM.", [sam, failed], 2).allow).toBe(true);
+  });
+
+  it("only lets a generic claim through after a verified change in the same turn", () => {
+    const { api, verifier, gate, ledger } = world();
+    const slot = ledger.openings("T1", { day: "tuesday" })[0]!;
+    const r = verifier.checkBook("T1", 1, "Ana Lima", slot, api.book("T1", "Ana Lima", slot, "check-up"));
+    expect(gate.check("T1", "You're all set.", [r], 1).allow).toBe(true);
+    expect(gate.check("T1", "You're all set.", [r], 2).allow).toBe(false);
+  });
+});

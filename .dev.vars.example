@@ -1,0 +1,5 @@
+# Copy to .dev.vars for `wrangler dev`. Never commit .dev.vars.
+LLM_API_KEY=
+# Leave TWILIO_AUTH_TOKEN empty and set DEV=1 to skip Twilio signature checks locally.
+TWILIO_AUTH_TOKEN=
+DEV=1

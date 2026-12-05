@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "receipts-voice",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "durable_objects": {
+    "bindings": [{ "name": "CLINIC", "class_name": "Clinic" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Clinic"] }],
+  "vars": {
+    "LLM_BASE_URL": "https://multillm-proxy.cserules.workers.dev/v1",
+    "LLM_MODEL": "anthropic:claude-haiku-5-5",
+    "PUBLIC_PHONE": ""
+  },
+  "observability": { "enabled": true }
+}
