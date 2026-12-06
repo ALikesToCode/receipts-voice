@@ -21,6 +21,9 @@ describe("classify", () => {
     ["The time change went through.", "move"],
     ["Your cleaning is now at 11 AM.", "move"],
     ["Your cancellation is confirmed.", "cancel"],
+    ["Your cancellation has been confirmed.", "cancel"],
+    ["Your time change has gone through.", "move"],
+    ["You’re no longer booked for Friday.", "cancel"],
     ["Your appointment is no longer on our calendar.", "cancel"],
     ["I've taken you off the schedule.", "cancel"],
     ["I can’t do Monday — your appointment is now on Friday.", "move"],
@@ -171,6 +174,9 @@ describe("claims within one reply", () => {
     expect(allowed("Sam is booked for 10 AM and Ana is booked for Friday.")).toBe(true);
     expect(allowed("Sam is booked for Friday and Ana is booked for 10 AM.")).toBe(false);
     expect(allowed("Friday is fully booked, but Sam is booked for 10 AM.")).toBe(true);
+    expect(allowed("Sam, at 4 PM, you are booked.")).toBe(false);
+    expect(allowed("At 4 PM, Sam is booked.")).toBe(false);
+    expect(allowed("At 10 AM, Sam is booked.")).toBe(true);
     expect(allowed("Sam is booked for 10 AM and 4 PM.")).toBe(false);
     expect(allowed("Sam is booked for 10 AM, would you like to move it to 4 PM?")).toBe(true);
     expect(allowed("Ana is booked for Friday, December 11 at 4 PM.")).toBe(false);

@@ -17,10 +17,13 @@ export interface GateDecision {
 type Completion = Exclude<ClaimKind, "none">;
 
 const CANCEL_STATE = /\b(?:you(?:'re| are)|(?:appointment|booking|visit|cleaning) (?:is|was)) (?:now )?(?:off|no longer on) (?:the|our) (?:books|calendar|schedule)\b/i;
+const CANCEL_SCHEDULE = /\b(?:you(?:'re| are)|(?:appointment|visit|cleaning) is) no longer (?:booked|scheduled)\b/i;
+const OPERATION_RESULT = /\b(cancellation|reschedule|time change|booking) (?:has (?:been )?|is |was )?(?:confirmed|complete|completed|gone through|went through)\b/i;
+const SLOT_FRAGMENT = /^(?:(?:at|on|for)\s|\d|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)\b)/i;
 const PATTERNS: Array<[Completion, RegExp]> = [
-  ["cancel", /\b(cancel+ed|removed (your|the) (appointment|booking)|(?:took|taken) (you|it) off (the|our) (calendar|schedule)|cancellation (?:is (?:complete|confirmed)|went through))\b/i],
-  ["move", /\b(moved|rescheduled|switched (it|you|your appointment)|changed (it|your appointment)|(?:move|reschedule|time change) (?:is confirmed|went through)|(?:appointment|cleaning|visit) is now (?:at|on|set for)|new (?:time|slot) is confirmed)\b/i],
-  ["book", /\b(booked|scheduled|reserved|confirmed|locked (you )?in|got you (down|in)|have you down|put you down|added you|(is|are|you'?re|you are) (all )?set for|(you'?re|you are) down for|(?:is|are|you're) on (?:the|our) (books|calendar|schedule)|(?:you're|you are) in for (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d)|booking went through|pencil(?:l)?ed you in)\b/i],
+  ["cancel", /\b(cancel+ed|removed (your|the) (appointment|booking)|(?:took|taken) (you|it) off (the|our) (calendar|schedule))\b/i],
+  ["move", /\b(moved|rescheduled|switched (it|you|your appointment)|changed (it|your appointment)|move (?:is confirmed|went through)|(?:appointment|cleaning|visit) is now (?:at|on|set for)|new (?:time|slot) is confirmed)\b/i],
+  ["book", /\b(booked|scheduled|reserved|confirmed|locked (you )?in|got you (down|in)|have you down|put you down|added you|(is|are|you'?re|you are) (all )?set for|(you'?re|you are) down for|(?:is|are|you're) on (?:the|our) (books|calendar|schedule)|(?:you're|you are) in for (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d)|pencil(?:l)?ed you in)\b/i],
   ["generic", /\b(all set|all done|you'?re set|you are set|taken care of|good to go|that'?s done|it'?s done|(?:that|it) went through)\b|\bdone[.!]?\s*$/i],
 ];
 
@@ -32,8 +35,14 @@ const CLAUSE_SPLIT = /[,;—]|:(?!\d)|\s(?:and|but|so|then)\s/i;
 
 function classifyClause(c: string): ClaimKind {
   if (!c || c.endsWith("?") || FUTURE.test(c) || CONDITIONAL.test(c) || CALENDAR_TALK.test(c)) return "none";
-  if (CANCEL_STATE.test(c) && !NEGATION.test(c.replace(CANCEL_STATE, ""))) return "cancel";
+  for (const cancelled of [CANCEL_STATE, CANCEL_SCHEDULE]) {
+    if (cancelled.test(c) && !NEGATION.test(c.replace(cancelled, ""))) return "cancel";
+  }
   if (NEGATION.test(c)) return "none";
+  const operation = OPERATION_RESULT.exec(c)?.[1]?.toLowerCase();
+  if (operation === "cancellation") return "cancel";
+  if (operation === "reschedule" || operation === "time change") return "move";
+  if (operation === "booking") return "book";
   for (const [kind, re] of PATTERNS) if (re.test(c)) return kind;
   return "none";
 }
@@ -48,11 +57,16 @@ function claims(sentence: string) {
     const kind = classifyClause(part);
     if (kind !== "none") {
       out.push({ kind, text: (prefix + part).trim() });
-    } else if (out.length && /^(?:at |on |for |\d|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)/i.test(part) && !part.endsWith("?")) {
-      out[out.length - 1]!.text += " " + part;
+      prefix = "";
+    } else if (SLOT_FRAGMENT.test(part) && !part.endsWith("?") &&
+        !FUTURE.test(part) && !NEGATION.test(part) && !CALENDAR_TALK.test(part)) {
+      // The model may say "At 4 PM, you're booked" or "You're booked, at 4 PM".
+      if (out.length && !prefix) out[out.length - 1]!.text += " " + part;
+      else prefix += part + " ";
+    } else {
+      // A short address such as "Sam Rivera," belongs to the next claim.
+      prefix = /^[a-z]+(?: [a-z]+)?$/i.test(part) ? part + " " : "";
     }
-    // A short address such as "Sam Rivera," belongs to the next claim.
-    prefix = kind === "none" && /^[a-z]+(?: [a-z]+)?$/i.test(part) ? part + " " : "";
   }
   return out;
 }
@@ -85,17 +99,11 @@ export function mentionedWeekdays(sentence: string): string[] {
   return [...sentence.matchAll(WEEKDAY_RE)].map((m) => m[1]!.toLowerCase());
 }
 
-function matchesWhen(sentence: string, bookings: Booking[]): boolean {
-  const times = mentionedTimes(sentence);
-  const days = mentionedWeekdays(sentence);
-  if (!times.length && !days.length) return true;
-  return bookings.some((b) => {
-    const p = parseSlot(b.slot);
-    if (!p) return false;
-    const timeOk = !times.length || times.every((time) => time === p.minutes);
-    const dayOk = !days.length || days.every((day) => day === weekdayOf(p.date).toLowerCase());
-    return timeOk && dayOk;
-  });
+function matchesWhen(sentence: string, slot: string): boolean {
+  const p = parseSlot(slot);
+  if (!p) return false;
+  return mentionedTimes(sentence).every((time) => time === p.minutes) &&
+    mentionedWeekdays(sentence).every((day) => day === weekdayOf(p.date).toLowerCase());
 }
 
 /** Known patients named in the sentence, by first or last name. */
@@ -170,9 +178,9 @@ export class ClaimGate {
     const move = kind === "move" && /\bfrom (.+?) to (.+)/i.exec(sentence);
     if (move) {
       scope = scope.filter((b) => receipts.some((r) => r.kind === "move" && r.bookingId === b.id &&
-        r.previousSlot && this.verifier.stillTrue(callId, r) && matchesWhen(move[1]!, [{ ...b, slot: r.previousSlot }])));
+        r.previousSlot && this.verifier.stillTrue(callId, r) && matchesWhen(move[1]!, r.previousSlot)));
     }
-    scope = scope.filter((b) => matchesWhen(move ? move[2]! : sentence, [b]));
+    scope = scope.filter((b) => matchesWhen(move ? move[2]! : sentence, b.slot));
     if (!scope.length || named.some((name) => !scope.some((b) => b.patient.toLowerCase() === name))) {
       return { kind, allow: false, reason: "day or time does not match the records", spoken: MISMATCH_LINE };
     }
