@@ -4,6 +4,11 @@ import { migrate, type Sql } from "./db";
 import { OpenAiCompatibleLlm } from "./llm";
 import type { CallDetail, CallSummary } from "./pages";
 
+const AUDIT_COUNTS = `(SELECT COUNT(*) FROM receipts r WHERE r.call_id = c.id AND r.kind != 'lookup') AS checks,
+              (SELECT COUNT(*) FROM receipts r WHERE r.call_id = c.id AND r.verdict = 'failed') AS failed,
+              (SELECT COUNT(*) FROM gate g WHERE g.call_id = c.id AND g.decision = 'blocked') AS blocked,
+              (SELECT COUNT(*) FROM faults f WHERE f.call_id = c.id) AS injected`;
+
 export interface Env {
   CLINIC: DurableObjectNamespace<Clinic>;
   LLM_BASE_URL: string;
@@ -61,9 +66,7 @@ export class Clinic extends DurableObject<Env> {
   async listCalls(limit = 25): Promise<CallSummary[]> {
     return this.sql.all<CallSummary>(
       `SELECT c.id, c.started_at, c.ended_at, c.from_tail, c.chaos, c.blind,
-              (SELECT COUNT(*) FROM receipts r WHERE r.call_id = c.id AND r.kind != 'lookup') AS checks,
-              (SELECT COUNT(*) FROM receipts r WHERE r.call_id = c.id AND r.verdict = 'failed') AS failed,
-              (SELECT COUNT(*) FROM gate g WHERE g.call_id = c.id AND g.decision = 'blocked') AS blocked
+              ${AUDIT_COUNTS}
        FROM calls c ORDER BY c.started_at DESC LIMIT ?`,
       limit,
     );
@@ -72,9 +75,7 @@ export class Clinic extends DurableObject<Env> {
   async getCall(id: string): Promise<CallDetail | null> {
     const call = this.sql.all<CallDetail["call"]>(
       `SELECT c.id, c.started_at, c.ended_at, c.from_tail, c.chaos, c.blind, c.model,
-              (SELECT COUNT(*) FROM receipts r WHERE r.call_id = c.id AND r.kind != 'lookup') AS checks,
-              (SELECT COUNT(*) FROM receipts r WHERE r.call_id = c.id AND r.verdict = 'failed') AS failed,
-              (SELECT COUNT(*) FROM gate g WHERE g.call_id = c.id AND g.decision = 'blocked') AS blocked
+              ${AUDIT_COUNTS}
        FROM calls c WHERE c.id = ?`,
       id,
     )[0];

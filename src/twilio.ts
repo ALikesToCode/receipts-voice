@@ -42,7 +42,7 @@ export function xmlEscape(value: string): string {
 }
 
 export const WELCOME =
-  "Hi, this is Juno at Juniper Street Dental. I can book, move or cancel an appointment, and I only say it's done when our records prove it. How can I help?";
+  "Hi, this is Juno at Juniper Street Dental. This demo publishes a transcript. Use a made-up name. I only say it's done when our records prove it. How can I help?";
 
 export function conversationRelayTwiml(origin: string): string {
   const host = new URL(origin).host;

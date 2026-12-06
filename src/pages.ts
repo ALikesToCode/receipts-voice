@@ -10,6 +10,7 @@ export interface CallSummary {
   checks: number;
   failed: number;
   blocked: number;
+  injected: number;
 }
 
 export interface CallDetail {
@@ -37,10 +38,15 @@ main{max-width:860px;margin:0 auto;padding:40px 20px 80px}a{color:inherit}
 h1{font-size:2.4rem;line-height:1.1;margin:0 0 8px;letter-spacing:-0.02em}h2{font-size:1.15rem;margin:36px 0 12px}
 .lede{color:var(--muted);font-size:1.15rem;margin:0 0 28px;max-width:40em}
 .phone{display:inline-block;font:600 1.6rem/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:14px 18px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;padding:0;list-style:none;counter-reset:s}
-.steps li{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;counter-increment:s}
-.steps li::before{content:counter(s);display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--ink);color:var(--bg);font-size:.8rem;font-weight:700;margin-right:8px}
-table{width:100%;border-collapse:collapse;font-size:.95rem}th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500}
+.audit{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.audit div{padding:14px;background:var(--card);display:flex;flex-direction:column-reverse}
+.audit dt{font-size:.88rem}.audit dd{margin:0;font:600 2rem/1.25 ui-monospace,monospace}
+.calls{padding:0;list-style:none}.calls li{padding:14px 0;border-top:1px solid var(--line)}
+.calls a{font-weight:700}.calls small{display:block;color:var(--muted)}
+summary{cursor:pointer;font-weight:650}details{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--card)}
+pre{white-space:pre-wrap;font:inherit;margin-bottom:0;user-select:all}
+main{overflow-wrap:anywhere}a:focus-visible,summary:focus-visible{outline:3px solid currentColor;outline-offset:3px}
+@media(max-width:540px){main{padding:24px 14px 48px}.audit{grid-template-columns:repeat(2,minmax(0,1fr))}.phone{font-size:1.2rem}.say{max-width:95%}}
 code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:.8rem;font-weight:600}
 .ok{background:var(--okbg);color:var(--ok)}.bad{background:var(--badbg);color:var(--bad)}.warn{background:var(--warnbg);color:var(--warn)}
@@ -54,55 +60,71 @@ code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .muted{color:var(--muted)}footer{margin-top:48px;color:var(--muted);font-size:.85rem}
 `;
 
-function page(title: string, body: string, refresh = false): string {
+function page(title: string, body: string, live = false): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${refresh ? '<meta http-equiv="refresh" content="4">' : ""}<title>${esc(title)}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`;
+${live ? '<meta http-equiv="refresh" content="10">' : ""}<title>${esc(title)}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`;
 }
 
 function modes(c: CallSummary): string {
-  return [c.chaos ? "test" : "", c.blind ? "blind" : ""].filter(Boolean).join(", ") || "off";
+  return [c.chaos ? "Chaos" : "", c.blind ? "Blind" : ""].filter(Boolean).join(", ") || "Normal";
 }
 
 function when(ms: number): string {
   return new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 }
 
+type Counts = Pick<CallSummary, "checks" | "failed" | "blocked" | "injected">;
+
+function audit(c: Counts): string {
+  return `<dl class="audit">
+<div><dt>Verified changes</dt><dd>${c.checks - c.failed}</dd></div>
+<div><dt>Failed checks</dt><dd>${c.failed}</dd></div>
+<div><dt>Claims blocked</dt><dd>${c.blocked}</dd></div>
+<div><dt>Injected faults</dt><dd>${c.injected}</dd></div></dl>`;
+}
+
+function judgeScript(expanded = false): string {
+  return `<details${expanded ? " open" : ""}><summary>Judge call script</summary>
+<pre>Normal
+“I'm Ana Lima. Book a cleaning for the first opening on Tuesday morning.”
+Say yes when Juno repeats the time.
+
+Press 9 · Chaos
+“Move my cleaning to the first opening on Friday afternoon. Try just once.”
+Confirm the offered slot. The first write in Chaos mode is dropped.
+
+Press 8 · Blind mode (leave Chaos on)
+“Try that move again. Please confirm the new time.”
+Say yes. The next move targets the wrong slot. Listen for the correction.
+
+“What's my four-character receipt code?”
+Open that code under Recent calls and compare the requested change with the checker’s observation.</pre></details>`;
+}
+
 export function landingPage(phone: string, calls: CallSummary[]): string {
   const number = phone
-    ? `<a class="phone" href="tel:${esc(phone.replace(/[^+\d]/g, ""))}">${esc(phone)}</a>`
-    : `<span class="phone">Number coming soon</span>`;
-  const rows = calls.length
-    ? calls
-        .map(
-          (c) => `<tr><td><a class="mono" href="/r/${esc(c.id)}">${esc(c.id)}</a></td><td>${esc(when(c.started_at))}</td>
-<td>${c.checks - c.failed} passed${c.failed ? `, <span class="pill bad">${c.failed} failed</span>` : ""}</td>
-<td>${c.blocked ? `<span class="pill warn">${c.blocked} blocked</span>` : "none"}</td><td>${modes(c)}</td></tr>`,
-        )
-        .join("")
-    : `<tr><td colspan="5" class="muted">No calls yet.</td></tr>`;
-  return page(
-    "Receipts: a phone agent that proves it",
-    `<h1>Receipts</h1>
-<p class="lede">A phone agent that only says <strong>"done"</strong> when the records prove it. Call Juno, the assistant at a made-up dental clinic, and ask to book, move or cancel an appointment.</p>
+    ? `<a class="phone" href="tel:${esc(phone.replace(/[^+\d]/g, ""))}">Call ${esc(phone)}</a>`
+    : `<span class="muted">The public phone number is pending.</span>`;
+  const total = { checks: 0, failed: 0, blocked: 0, injected: 0 };
+  for (const c of calls) {
+    total.checks += c.checks;
+    total.failed += c.failed;
+    total.blocked += c.blocked;
+    total.injected += c.injected;
+  }
+  const rows = calls.map((c) => `<li><a class="mono" href="/r/${esc(c.id)}">Receipt ${esc(c.id)}</a> · ${esc(when(c.started_at))}
+<small>${c.checks - c.failed} verified · ${c.failed} failed · ${c.blocked} blocked · ${c.injected} faults</small></li>`).join("");
+  return page("Receipts · Juniper Street Dental", `<h1>Receipts</h1>
+<p class="lede">Ask Juno to book a cleaning, then make the booking system lose the change. Hear what Juno tells you and check the appointment record yourself.</p>
 ${number}
-<h2>How it works</h2>
-<ol class="steps">
-<li>Juno uses the clinic's booking system, which, like many real integrations, can report success when the write did not happen.</li>
-<li>After every change, a separate checker reads the records itself and writes a receipt: verified or failed.</li>
-<li>Before each sentence is spoken, a gate checks any claim of "booked", "moved", "cancelled" or "all set", including the day and time, against those receipts.</li>
-</ol>
-<h2>Try it</h2>
-<ul>
-<li>"Hi, I'm Sam Rivera. Can you move my cleaning to Friday afternoon?"</li>
-<li>"Book me a check-up for next Tuesday morning."</li>
-<li><strong>Press 9</strong> during the call to make the booking system fail on purpose, then ask for a change. Juno has to catch it.</li>
-<li><strong>Press 8</strong> as well to hide the checker's results from Juno. It will then believe the booking system, and only the claim gate stands between you and a false "done".</li>
-<li>Ask for your receipt code, then find your call below.</li>
-</ul>
+<p>This fictional clinic publishes call transcripts. Use the test name Ana Lima or Sam Rivera.</p>
+<h2>Audit of the latest ${calls.length} ${calls.length === 1 ? "call" : "calls"}</h2>
+${audit(total)}
+<p class="muted">Each booking, move or cancellation gets a check. A statement counts as blocked only when the gate intercepts it before speech.</p>
+${judgeScript(true)}
 <h2>Recent calls</h2>
-<table><thead><tr><th>Receipt</th><th>Started</th><th>Checks</th><th>Claims blocked</th><th>Modes</th></tr></thead><tbody>${rows}</tbody></table>
-<footer>Calls on this demo are listed publicly for judging, kept for 14 days, and show only the last two digits of the caller's number. Don't share real personal details. All patients and the clinic are invented.</footer>`,
-  );
+${calls.length ? `<ul class="calls">${rows}</ul>` : "<p>No calls yet. Receipts appear here when a call starts.</p>"}
+<footer>Only the last two digits of the caller’s number are shown. Starting a call clears records older than 14 days.</footer>`);
 }
 
 type Item = { at: number; order: number; html: string };
@@ -113,7 +135,7 @@ export function callPage(d: CallDetail): string {
     const html =
       l.role === "system"
         ? `<li class="sys">${esc(l.text)}</li>`
-        : `<li class="row"><div class="say ${l.role === "caller" ? "caller" : ""}">${esc(l.text)}</div></li>`;
+        : `<li class="row"><div class="say ${l.role === "caller" ? "caller" : ""}"><strong>${l.role === "caller" ? "Caller" : "Juno"}</strong><br>${esc(l.text)}</div></li>`;
     items.push({ at: l.at, order: l.seq * 10, html });
   }
   for (const r of d.receipts) {
@@ -156,9 +178,12 @@ ${api ? `<div class="muted">${api}</div>` : ""}<div>Checker read the records: ${
   return page(
     `Receipt ${c.id}`,
     `<p><a href="/">← All calls</a></p>
-<h1 class="mono">${esc(c.id)}</h1>
-<p class="lede">Call started ${esc(when(c.started_at))}${c.from_tail ? ` from a number ending ${esc(c.from_tail)}` : ""}. ${live ? '<span class="pill warn">live</span>' : "Ended."}
-${c.chaos ? " Test mode was on." : ""}${c.blind ? " Blind mode was on." : ""} ${c.checks} checks, ${c.failed} failed, ${c.blocked} claims blocked.</p>
+<h1>Receipt <span class="mono">${esc(c.id)}</span></h1>
+<p>Started ${esc(when(c.started_at))}${c.from_tail ? ` from a number ending ${esc(c.from_tail)}` : ""}. ${live ? `Live · <a href="/r/${esc(c.id)}">Refresh receipt</a>` : "Call ended."} · ${live ? "Current" : "Final"} mode: ${modes(c)}</p>
+${audit(c)}
+<p class="muted">Checks count booking changes. Lookups appear in the transcript. Each blocked entry shows the proposed sentence and what Juno sent to the phone.</p>
+${judgeScript()}
+<h2>Call transcript and checks</h2>
 <ul class="tl">${items.map((i) => i.html).join("") || '<li class="muted">Nothing yet.</li>'}</ul>
 <footer>Model: ${esc(c.model || "unknown")}. The checker only reads the clinic's records; it never trusts what the booking system said.</footer>`,
     live,
