@@ -55,6 +55,15 @@ describe("booking system and checker", () => {
     expect(gone.verdict).toBe("verified");
   });
 
+  it("cannot verify a new booking using an existing record with a different ID", () => {
+    const { verifier, ledger } = world();
+    const sam = ledger.byPatient("T1", DEMO_PATIENT)[0]!;
+    const receipt = verifier.checkBook("T1", 1, DEMO_PATIENT, sam.slot, { ok: true, booking_id: "B-missing", message: "ok" });
+    expect(receipt.verdict).toBe("failed");
+    const partial = verifier.checkBook("T1", 1, "Sam", sam.slot, { ok: true, booking_id: sam.id, message: "ok" });
+    expect(partial.verdict).toBe("failed");
+  });
+
   it("refuses a taken slot and the checker records the refusal", () => {
     const { api, verifier, ledger } = world();
     const sam = ledger.byPatient("T1", DEMO_PATIENT)[0]!;

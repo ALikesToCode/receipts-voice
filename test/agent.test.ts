@@ -146,6 +146,30 @@ describe("CallSession", () => {
     ]);
   });
 
+  it.each(["move", "cancel"] as const)("replaces a blind %s confirmation before sending text to the relay", async (op) => {
+    const reply = op === "move" ? "Your time change went through." : "Your appointment is no longer on our calendar.";
+    const mutation = op === "move"
+      ? call("move_appointment", { booking_id: "B-1001", new_slot_id: "2026-12-11T14:00" })
+      : call("cancel_appointment", { booking_id: "B-1001" });
+    const llm = new ScriptedLlm([
+      [call("find_booking", { patient_name: "Sam Rivera" })],
+      [mutation],
+      (messages) => {
+        expect(lastTool(messages)).toMatchObject({ api_said: { ok: true } });
+        expect(lastTool(messages).check).toBeUndefined();
+        return [{ type: "text", text: "I've found your record — " }, { type: "text", text: reply }];
+      },
+    ]);
+    const { sql, spoken, session, say } = await startCall(llm);
+    for (const digit of ["9", "8"]) await session.handle(JSON.stringify({ type: "dtmf", digit }));
+    await say("Yes, please go ahead.");
+    expect(spoken()).toContain(BLOCKED_LINE);
+    expect(spoken()).not.toContain(reply);
+    expect(sql.all("SELECT kind, verdict FROM receipts WHERE kind != 'lookup'")).toEqual([{ kind: op, verdict: "failed" }]);
+    expect(sql.all("SELECT kind, decision FROM gate")).toEqual([{ kind: op, decision: "blocked" }]);
+    expect(sql.all("SELECT op, fault FROM faults")).toEqual([{ op, fault: "dropped" }]);
+  });
+
   it("blocks a claim with the wrong time", async () => {
     const llm = bookingScript(() => "You're booked for Tuesday at 4:30 PM.");
     const { spoken, say } = await startCall(llm);

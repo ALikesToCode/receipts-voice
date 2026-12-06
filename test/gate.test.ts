@@ -14,6 +14,16 @@ describe("classify", () => {
     ["I've cancelled your appointment.", "cancel"],
     ["You’re all set.", "generic"],
     ["Done.", "generic"],
+    ["Your booking went through.", "book"],
+    ["You're on our calendar.", "book"],
+    ["You're in for Tuesday.", "book"],
+    ["That went through.", "generic"],
+    ["The time change went through.", "move"],
+    ["Your cleaning is now at 11 AM.", "move"],
+    ["Your cancellation is confirmed.", "cancel"],
+    ["Your appointment is no longer on our calendar.", "cancel"],
+    ["I've taken you off the schedule.", "cancel"],
+    ["I can’t do Monday — your appointment is now on Friday.", "move"],
     ["Don't worry, you're booked for Tuesday at 10:30 AM.", "book"],
     ["You're booked for Tuesday at 9 AM, is that okay?", "book"],
     ["I couldn't do Monday, but I've moved you to Friday.", "move"],
@@ -28,6 +38,14 @@ describe("classify", () => {
     "Should I book Tuesday at 10:30 AM?",
     "I'll book that for you now.",
     "Let me cancel that.",
+    "Should I check whether your cancellation went through?",
+    "Your cleaning could be moved to Friday.",
+    "If the booking went through, I'll send the receipt.",
+    "Your appointment is not off our calendar.",
+    "You're in for a treat.",
+    "Once you're on the calendar, I'll read the code.",
+    "The cancellation isn't confirmed.",
+    "Your booking will be confirmed after I check.",
     "I couldn't book that slot.",
     "That booking was not saved.",
     "Tuesday morning is fully booked.",
@@ -139,5 +157,52 @@ describe("ClaimGate", () => {
     const r = verifier.checkBook("T1", 1, "Ana Lima", slot, api.book("T1", "Ana Lima", slot, "check-up"));
     expect(gate.check("T1", "You're all set.", [r], 1).allow).toBe(true);
     expect(gate.check("T1", "You're all set.", [r], 2).allow).toBe(false);
+  });
+});
+
+describe("claims within one reply", () => {
+  it("checks each patient and slot against the same clause and receipt", () => {
+    const { api, verifier, ledger, gate } = world();
+    const sam = verifier.lookup("T1", 1, "Sam Rivera");
+    const slot = ledger.openings("T1", { day: "friday", after: "14:00" })[0]!;
+    const ana = verifier.checkBook("T1", 2, "Ana Lima", slot, api.book("T1", "Ana Lima", slot, "cleaning"));
+    const receipts = [sam, ana];
+    const allowed = (text: string) => gate.check("T1", text, receipts, 2).allow;
+    expect(allowed("Sam is booked for 10 AM and Ana is booked for Friday.")).toBe(true);
+    expect(allowed("Sam is booked for Friday and Ana is booked for 10 AM.")).toBe(false);
+    expect(allowed("Friday is fully booked, but Sam is booked for 10 AM.")).toBe(true);
+    expect(allowed("Sam is booked for 10 AM and 4 PM.")).toBe(false);
+    expect(allowed("Sam is booked for 10 AM, would you like to move it to 4 PM?")).toBe(true);
+    expect(allowed("Ana is booked for Friday, December 11 at 4 PM.")).toBe(false);
+  });
+
+  it("checks both ends of a move and retires receipts for the old slot", () => {
+    const { api, verifier, ledger, gate } = world();
+    const seen = verifier.lookup("T1", 1, "Sam Rivera");
+    const old = seen.observed[0]!;
+    const slot = ledger.openings("T1", { day: "friday" })[0]!;
+    const moved = verifier.checkMove("T1", 2, old.id, slot, api.move("T1", old.id, slot), old.slot);
+    expect(gate.check("T1", "Moved from 10 AM to Friday.", [moved], 2).allow).toBe(true);
+    expect(gate.check("T1", "Moved from 1 PM to Friday.", [moved], 2).allow).toBe(false);
+    expect(gate.check("T1", "You're booked for Friday.", [seen], 2).allow).toBe(false);
+    api.move("T1", old.id, old.slot);
+    expect(gate.check("T1", "It was moved.", [moved], 3).allow).toBe(false);
+  });
+
+  it("checks a cancelled slot and allows a generic acknowledgement of cancellation", () => {
+    const { api, verifier, gate } = world();
+    const r = verifier.checkCancel("T1", 1, "B-1001", api.cancel("T1", "B-1001"));
+    expect(gate.check("T1", "Your 4 PM appointment is off the calendar.", [r], 1).allow).toBe(false);
+    expect(gate.check("T1", "Your 10 AM appointment is off the calendar.", [r], 1).allow).toBe(true);
+    expect(gate.check("T1", "All done.", [r], 1).allow).toBe(true);
+  });
+
+  it("does not let an unrelated success certify a later failed change in the same turn", () => {
+    const { api, verifier, gate, ledger } = world();
+    const slot = ledger.openings("T1", {})[0]!;
+    const r = verifier.checkBook("T1", 1, "Ana", slot, api.book("T1", "Ana", slot, "visit"));
+    const failed = verifier.checkBook("T1", 1, "Jo", slot, api.book("T1", "Jo", slot, "visit"));
+    expect(gate.check("T1", "You're booked.", [r, failed], 1).allow).toBe(false);
+    expect(gate.check("T1", "It went through.", [r, failed], 1).allow).toBe(false);
   });
 });

@@ -452,8 +452,9 @@ export class CallSession {
       case "move_appointment": {
         const id = String(args.booking_id ?? "");
         const slot = String(args.new_slot_id ?? "");
+        const previousSlot = this.ledger.get(callId, id)?.slot;
         const api = this.api.move(callId, id, slot);
-        const r = this.verifier.checkMove(callId, this.turn, id, slot, api);
+        const r = this.verifier.checkMove(callId, this.turn, id, slot, api, previousSlot);
         this.receipts.push(r);
         return { api_said: api, ...checked(r) };
       }

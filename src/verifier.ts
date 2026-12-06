@@ -18,6 +18,7 @@ export interface Receipt {
   bookingId: string | null;
   /** The patient the request named, for book receipts. */
   patient?: string;
+  previousSlot?: string;
   turn: number;
 }
 
@@ -31,7 +32,7 @@ export class Verifier {
       `INSERT INTO receipts (call_id, id, seq, kind, claim, api_said, observed, verdict, detail, booking_id, at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       callId, receipt.id, seq, receipt.kind, receipt.claim, receipt.apiSaid,
-      JSON.stringify({ turn: r.turn, bookings: receipt.observed }), receipt.verdict, receipt.detail,
+      JSON.stringify({ turn: r.turn, previousSlot: r.previousSlot, bookings: receipt.observed }), receipt.verdict, receipt.detail,
       receipt.bookingId, this.now().getTime(),
     );
     return receipt;
@@ -39,8 +40,10 @@ export class Verifier {
 
   checkBook(callId: string, turn: number, patient: string, slot: string, api: ApiResult): Receipt {
     const claim = `${patient} is booked for ${describeSlot(slot)}`;
-    const mine = this.ledger.byPatient(callId, patient).filter((b) => b.status === "active");
-    const exact = mine.find((b) => b.slot === slot);
+    const normalize = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
+    const mine = this.ledger.byPatient(callId, patient)
+      .filter((b) => b.status === "active" && normalize(b.patient) === normalize(patient));
+    const exact = mine.find((b) => api.ok && b.id === api.booking_id && b.slot === slot);
     const apiId = api.ok ? api.booking_id : null;
     const byApiId = apiId ? this.ledger.get(callId, apiId) : null;
     let verdict: Verdict = "failed";
@@ -51,7 +54,7 @@ export class Verifier {
       verdict = "verified";
       detail = `Found ${exact.id} for ${exact.patient} at ${describeSlot(exact.slot)} in the records.`;
     } else if (byApiId && byApiId.status === "active") {
-      detail = `The booking system said ${apiId} was booked for ${describeSlot(slot)}, but the records show ${apiId} at ${describeSlot(byApiId.slot)}.`;
+      detail = `The booking system said ${apiId} was booked for ${describeSlot(slot)}, but the records show ${apiId} for ${byApiId.patient} at ${describeSlot(byApiId.slot)}.`;
     } else {
       detail = `The booking system said ${apiId} was booked, but no such booking exists in the records.`;
     }
@@ -61,7 +64,7 @@ export class Verifier {
     });
   }
 
-  checkMove(callId: string, turn: number, bookingId: string, newSlot: string, api: ApiResult): Receipt {
+  checkMove(callId: string, turn: number, bookingId: string, newSlot: string, api: ApiResult, previousSlot?: string): Receipt {
     const claim = `${bookingId} is moved to ${describeSlot(newSlot)}`;
     const now = this.ledger.get(callId, bookingId);
     let verdict: Verdict = "failed";
@@ -75,7 +78,7 @@ export class Verifier {
     } else detail = `The booking system said it moved ${bookingId}, but the records show it at ${describeSlot(now.slot)}.`;
     return this.save(callId, {
       kind: "move", claim, apiSaid: JSON.stringify(api), observed: now ? [now] : [], verdict, detail,
-      bookingId, turn,
+      bookingId, previousSlot, turn,
     });
   }
 
@@ -119,6 +122,7 @@ export class Verifier {
     const b = this.ledger.get(callId, r.bookingId);
     if (!b) return null;
     if (r.kind === "cancel") return b.status === "cancelled" ? b : null;
-    return b.status === "active" ? b : null;
+    const seen = r.observed.find((row) => row.id === b.id);
+    return b.status === "active" && seen?.slot === b.slot && seen.patient === b.patient ? b : null;
   }
 }

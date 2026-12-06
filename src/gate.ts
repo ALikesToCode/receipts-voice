@@ -14,41 +14,51 @@ export interface GateDecision {
   spoken: string;
 }
 
-const PATTERNS: Array<[Exclude<ClaimKind, "none" | "generic">, RegExp]> = [
-  ["cancel", /\b(cancel+ed|have cancel+ed|removed (your|the) (appointment|booking))\b/i],
-  ["move", /\b(moved|rescheduled|switched (it|you|your appointment)|changed (it|your appointment))\b/i],
-  ["book", /\b(booked|scheduled|reserved|confirmed|locked (you )?in|got you (down|in)|have you down|put you down|added you|(is|are|you'?re|you are) (all )?set for|(you'?re|you are) down for|(is|are) on the (books|calendar|schedule))\b/i],
-];
-const GENERIC = /\b(all set|all done|you'?re set|you are set|taken care of|good to go|that'?s done|it'?s done)\b|\bdone[.!]?\s*$/i;
+type Completion = Exclude<ClaimKind, "none">;
 
-// Not claims: questions, offers, plans, negations, and "fully booked" style talk about the calendar.
-const QUESTION = /\?\s*$/;
-const FUTURE = /\b(i'?ll|i will|we'?ll|we will|going to|let me|shall i|should i|would you|do you want|want me to|if you|once i|before i|i can (book|move|cancel|change))\b/i;
+const CANCEL_STATE = /\b(?:you(?:'re| are)|(?:appointment|booking|visit|cleaning) (?:is|was)) (?:now )?(?:off|no longer on) (?:the|our) (?:books|calendar|schedule)\b/i;
+const PATTERNS: Array<[Completion, RegExp]> = [
+  ["cancel", /\b(cancel+ed|removed (your|the) (appointment|booking)|(?:took|taken) (you|it) off (the|our) (calendar|schedule)|cancellation (?:is (?:complete|confirmed)|went through))\b/i],
+  ["move", /\b(moved|rescheduled|switched (it|you|your appointment)|changed (it|your appointment)|(?:move|reschedule|time change) (?:is confirmed|went through)|(?:appointment|cleaning|visit) is now (?:at|on|set for)|new (?:time|slot) is confirmed)\b/i],
+  ["book", /\b(booked|scheduled|reserved|confirmed|locked (you )?in|got you (down|in)|have you down|put you down|added you|(is|are|you'?re|you are) (all )?set for|(you'?re|you are) down for|(?:is|are|you're) on (?:the|our) (books|calendar|schedule)|(?:you're|you are) in for (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d)|booking went through|pencil(?:l)?ed you in)\b/i],
+  ["generic", /\b(all set|all done|you'?re set|you are set|taken care of|good to go|that'?s done|it'?s done|(?:that|it) went through)\b|\bdone[.!]?\s*$/i],
+];
+
+const FUTURE = /\b(i'?ll|i will|we'?ll|we will|going to|let me|shall i|should i|would you|do you want|want me to|if|whether|once i|before i|can be|will be|would be|could be|to (?:get|be)|i can (book|move|cancel|change))\b/i;
 const NEGATION = /\b(not|never|unable|failed|cannot|no longer)\b|n't\b/i;
 const CALENDAR_TALK = /\b(fully booked|booked (up|solid)|is booked out|are booked out)\b/i;
+const CONDITIONAL = /^\s*(once|when|if|as soon as|until|after|whether)\b/i;
+const CLAUSE_SPLIT = /[,;—]|:(?!\d)|\s(?:and|but|so|then)\s/i;
 
-const CONDITIONAL = /^\s*(once|when|if|as soon as|until|after)\b/i;
-// Exclusions apply per clause, so "Don't worry, you're booked" still counts as a claim.
-const CLAUSE_SPLIT = /[,;:]|\s(?:and|but|so|then)\s/i;
-
-function classifyClause(clause: string): ClaimKind {
-  const c = clause.trim();
-  if (!c || QUESTION.test(c) || FUTURE.test(c) || CONDITIONAL.test(c) || NEGATION.test(c) || CALENDAR_TALK.test(c)) {
-    return "none";
-  }
+function classifyClause(c: string): ClaimKind {
+  if (!c || c.endsWith("?") || FUTURE.test(c) || CONDITIONAL.test(c) || CALENDAR_TALK.test(c)) return "none";
+  if (CANCEL_STATE.test(c) && !NEGATION.test(c.replace(CANCEL_STATE, ""))) return "cancel";
+  if (NEGATION.test(c)) return "none";
   for (const [kind, re] of PATTERNS) if (re.test(c)) return kind;
-  if (GENERIC.test(c)) return "generic";
   return "none";
 }
 
-/** Every kind of claim the sentence makes, one per clause at most. */
-export function claimKinds(sentence: string): Array<Exclude<ClaimKind, "none">> {
-  const kinds = new Set<Exclude<ClaimKind, "none">>();
-  for (const clause of sentence.replace(/[‘’]/g, "'").split(CLAUSE_SPLIT)) {
-    const kind = classifyClause(clause);
-    if (kind !== "none") kinds.add(kind);
+// Keep vocatives and trailing slot details with their assertion. A question or
+// offer in a neighbouring clause supplies no evidence about the assertion.
+function claims(sentence: string) {
+  const parts = sentence.replace(/[‘’]/g, "'").split(CLAUSE_SPLIT).map((p) => p.trim());
+  const out: Array<{ kind: Completion; text: string }> = [];
+  let prefix = "";
+  for (const part of parts) {
+    const kind = classifyClause(part);
+    if (kind !== "none") {
+      out.push({ kind, text: (prefix + part).trim() });
+    } else if (out.length && /^(?:at |on |for |\d|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)/i.test(part) && !part.endsWith("?")) {
+      out[out.length - 1]!.text += " " + part;
+    }
+    // A short address such as "Sam Rivera," belongs to the next claim.
+    prefix = kind === "none" && /^[a-z]+(?: [a-z]+)?$/i.test(part) ? part + " " : "";
   }
-  return [...kinds];
+  return out;
+}
+
+export function claimKinds(sentence: string): Completion[] {
+  return [...new Set(claims(sentence).map((claim) => claim.kind))];
 }
 
 export function classify(sentence: string): ClaimKind {
@@ -82,8 +92,8 @@ function matchesWhen(sentence: string, bookings: Booking[]): boolean {
   return bookings.some((b) => {
     const p = parseSlot(b.slot);
     if (!p) return false;
-    const timeOk = !times.length || times.includes(p.minutes);
-    const dayOk = !days.length || days.includes(weekdayOf(p.date).toLowerCase());
+    const timeOk = !times.length || times.every((time) => time === p.minutes);
+    const dayOk = !days.length || days.every((day) => day === weekdayOf(p.date).toLowerCase());
     return timeOk && dayOk;
   });
 }
@@ -103,8 +113,10 @@ export class ClaimGate {
   /** Bookings that verified receipts in this call still back, for a claim of `kind`. */
   private backing(callId: string, kind: ClaimKind, receipts: Receipt[], turn: number): Booking[] {
     const out = new Map<string, Booking>();
+    const latestChange = receipts.findLast((r) => r.kind !== "lookup");
     for (const r of receipts) {
       if (r.verdict !== "verified") continue;
+      if (kind === "generic" && r !== latestChange) continue;
       if (kind === "generic" && (r.turn !== turn || r.kind === "lookup")) continue;
       if (kind === "book" && !["book", "move", "lookup"].includes(r.kind)) continue;
       if (kind === "move" && r.kind !== "move") continue;
@@ -112,7 +124,7 @@ export class ClaimGate {
       if (r.kind === "lookup") {
         for (const seen of r.observed) {
           const b = this.ledger.get(callId, seen.id);
-          if (b && b.status === "active") out.set(b.id, b);
+          if (seen.status === "active" && b?.status === "active" && b.slot === seen.slot) out.set(b.id, b);
         }
         continue;
       }
@@ -124,35 +136,46 @@ export class ClaimGate {
 
   /** Every claim in the sentence must be backed; the first one that isn't blocks it. */
   check(callId: string, sentence: string, receipts: Receipt[], turn: number): GateDecision {
-    const kinds = claimKinds(sentence);
-    if (!kinds.length) return { kind: "none", allow: true, reason: "not a claim", spoken: sentence };
+    const assertions = claims(sentence);
+    if (!assertions.length) return { kind: "none", allow: true, reason: "not a claim", spoken: sentence };
     const reasons: string[] = [];
-    for (const kind of kinds) {
-      const decision = this.checkKind(callId, kind, sentence, receipts, turn);
+    for (const { kind, text } of assertions) {
+      const decision = this.checkKind(callId, kind, text, receipts, turn);
       if (!decision.allow) return decision;
       reasons.push(decision.reason);
     }
-    return { kind: kinds[0]!, allow: true, reason: reasons.join("; "), spoken: sentence };
+    return { kind: assertions[0]!.kind, allow: true, reason: reasons.join("; "), spoken: sentence };
   }
 
   private checkKind(callId: string, kind: ClaimKind, sentence: string, receipts: Receipt[], turn: number): GateDecision {
+    const known = new Set(this.ledger.patients(callId));
+    for (const r of receipts) if (r.patient) known.add(r.patient);
+    const named = mentionedPatients(sentence, [...known]).map((n) => n.toLowerCase());
+    const latest = receipts.findLast((r) => {
+      if (r.turn !== turn || r.kind !== kind) return false;
+      const patient = r.patient ?? r.observed.find((b) => b.id === r.bookingId)?.patient;
+      return !named.length || (patient && named.includes(patient.toLowerCase()));
+    });
+    if (latest?.verdict === "failed") {
+      return { kind, allow: false, reason: "the latest change failed its check", spoken: BLOCKED_LINE };
+    }
     const backing = this.backing(callId, kind, receipts, turn);
     if (!backing.length) {
       return { kind, allow: false, reason: `no verified ${kind} receipt backs this`, spoken: BLOCKED_LINE };
     }
-    let scope = kind === "cancel" ? backing : backing.filter((b) => b.status === "active");
-    const known = new Set(this.ledger.patients(callId));
-    for (const r of receipts) if (r.patient) known.add(r.patient);
-    const named = mentionedPatients(sentence, [...known]).map((n) => n.toLowerCase());
-    if (named.length) {
-      scope = scope.filter((b) => named.includes(b.patient.toLowerCase()));
-      if (!scope.length) {
-        return { kind, allow: false, reason: "no verified receipt backs this for the patient named", spoken: BLOCKED_LINE };
-      }
+    let scope = named.length ? backing.filter((b) => named.includes(b.patient.toLowerCase())) : backing;
+    if (!scope.length) {
+      return { kind, allow: false, reason: "no verified receipt backs this for the patient named", spoken: BLOCKED_LINE };
     }
-    if (kind !== "cancel" && !matchesWhen(sentence, scope)) {
+    const move = kind === "move" && /\bfrom (.+?) to (.+)/i.exec(sentence);
+    if (move) {
+      scope = scope.filter((b) => receipts.some((r) => r.kind === "move" && r.bookingId === b.id &&
+        r.previousSlot && this.verifier.stillTrue(callId, r) && matchesWhen(move[1]!, [{ ...b, slot: r.previousSlot }])));
+    }
+    scope = scope.filter((b) => matchesWhen(move ? move[2]! : sentence, [b]));
+    if (!scope.length || named.some((name) => !scope.some((b) => b.patient.toLowerCase() === name))) {
       return { kind, allow: false, reason: "day or time does not match the records", spoken: MISMATCH_LINE };
     }
-    return { kind, allow: true, reason: `backed by ${backing.map((b) => b.id).join(", ")}`, spoken: sentence };
+    return { kind, allow: true, reason: `backed by ${scope.map((b) => b.id).join(", ")}`, spoken: sentence };
   }
 }
