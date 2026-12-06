@@ -6,6 +6,8 @@ Call Juno, the assistant at Juniper Street Dental (a made-up clinic), and ask to
 
 Built with Twilio Conversation Relay and Cloudflare Workers.
 
+For the hackathon, see the [judge instructions and submission write-up](docs/DEVPOST_SUBMISSION.md), [demo video script](docs/DEMO_VIDEO_SCRIPT.md) and [launch checklist](docs/LAUNCH_CHECKLIST.md).
+
 ## The problem
 
 Voice agents that take actions tend to trust their tools. The booking API returns `ok`, so the agent says "You're all set," and the caller hangs up. But real integrations sometimes return `ok` when the write never happened, or when it landed in the wrong slot. Prompting the model to "be careful" doesn't fix that, because the model only knows what the tool told it.
@@ -15,8 +17,8 @@ Voice agents that take actions tend to trust their tools. The booking API return
 1. **Conversation Relay** turns the call into text and back into speech. The Worker gets each caller turn over a WebSocket.
 2. **The model** (any OpenAI-compatible chat API) uses tools to find openings and to book, move and cancel.
 3. **The booking system** it calls behaves like a flaky real integration: it can report success when the write did not happen.
-4. **The checker** runs after every change. It reads the clinic's records itself and writes a receipt, verified or failed. It never uses what the booking system said. The model gets the verdict in the tool result.
-5. **The claim gate** checks every sentence before it is spoken. A sentence that says booked, moved, cancelled or "all set" goes through only if a verified receipt backs it, for the same patient, day and time, and the records still agree. Otherwise the caller hears a plain correction instead, and the model is told which sentence was stopped.
+4. **The checker** runs after every change. It reads the clinic's records itself and writes a receipt, verified or failed. For a booking it checks the returned ID against the requested patient and slot. The model gets the verdict in the tool result.
+5. **The claim gate** checks each proposed sentence before sending it to Twilio. A recognized claim such as booked, moved, cancelled or "all set" goes through only if a verified receipt backs it, for the same patient, day and time, and the records still agree. Otherwise the caller hears a plain correction instead, and the model is told which sentence was stopped.
 6. **The receipts page** for each call shows the transcript, each check, each blocked claim and each fault that test mode injected.
 
 So there are two layers. The model is told the truth, and the gate stops a false "done" even if the model ignores the truth or never saw it.
@@ -54,7 +56,7 @@ Then open http://127.0.0.1:8787 to see the call and its receipts.
 
 1. `pnpm run deploy` (the Workers free plan is enough; the clinic lives in a SQLite-backed Durable Object).
 2. Set the secrets: `pnpm wrangler secret put LLM_API_KEY` and `pnpm wrangler secret put TWILIO_AUTH_TOKEN`.
-3. In the Twilio Console, turn on the Predictive and Generative AI/ML Features Addendum (Voice, Settings, General). Conversation Relay needs it.
+3. In the Twilio Console, turn on the Predictive and Generative AI/ML Features Addendum (Voice → Settings → Privacy & Security, or General in the classic Console). Conversation Relay needs it.
 4. Point your Twilio number's "A call comes in" webhook to `POST https://<your-worker>/voice`.
 5. Put the number in `PUBLIC_PHONE` in `wrangler.jsonc` so the landing page shows it, and deploy again.
 
@@ -87,7 +89,7 @@ The tests cover:
 ## Privacy and safety
 
 - Twilio's signature is checked on `/voice`, `/voice/after` and the WebSocket upgrade. Without an auth token, requests are refused unless `DEV=1`.
-- Only the last two digits of the caller's number are stored. Calls are deleted after 14 days.
+- Only the last two digits of the caller's number are stored. Starting a call clears records older than 14 days.
 - Juno asks only for a first and last name, never for dates of birth, insurance or other details. All patients and the clinic are invented.
 - Calls are listed publicly on the landing page so judges can see them; the page says so.
 
