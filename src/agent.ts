@@ -14,7 +14,16 @@ export interface SessionDeps {
   now?: () => Date;
   model?: string;
   endDelayMs?: number;
+  /** How long the model may go without sending anything before the turn gives up. */
+  stallMs?: number;
 }
+
+const MAX_STEPS = 5;
+const STALLED_LINE = "Sorry, that's taking me longer than it should. Could you say that again?";
+const TROUBLE_LINE = "Sorry, I'm having trouble right now. Please call back in a minute.";
+const UNFINISHED_LINE = "Sorry, I couldn't finish that. Could you say it again?";
+
+class ModelStalled extends Error {}
 
 const CODE_ALPHABET = "ACDEFHJKMNPRTUVWXY3479";
 
@@ -333,8 +342,12 @@ export class CallSession {
       await this.respond(generation, controller.signal);
     } catch (error) {
       if (controller.signal.aborted || generation !== this.generation) return;
-      this.line("system", `Model error: ${String(error).slice(0, 200)}`);
-      this.deps.send({ type: "text", token: "Sorry, I'm having trouble right now. Please call back in a minute.", last: true });
+      // The transcript is public, so it gets the kind of failure, not the upstream text.
+      console.error("model error", error);
+      const stalled = error instanceof ModelStalled;
+      const status = /\b([45]\d\d)\b/.exec(String(error))?.[1];
+      this.line("system", stalled ? "The model took too long to answer." : `Model error${status ? ` (HTTP ${status})` : ""}.`);
+      this.deps.send({ type: "text", token: stalled ? STALLED_LINE : TROUBLE_LINE, last: true });
     } finally {
       if (this.controller === controller) this.controller = null;
     }
@@ -366,12 +379,32 @@ export class CallSession {
     return `${spoken} `;
   }
 
+  /** One model request. A request that goes quiet for `stallMs` is abandoned. */
+  private async *streamStep(signal: AbortSignal) {
+    const stallMs = this.deps.stallMs ?? 10_000;
+    const watchdog = new AbortController();
+    let timer = setTimeout(() => watchdog.abort(), stallMs);
+    try {
+      for await (const event of this.deps.llm.stream(this.messages, TOOLS, AbortSignal.any([signal, watchdog.signal]))) {
+        clearTimeout(timer);
+        timer = setTimeout(() => watchdog.abort(), stallMs);
+        yield event;
+      }
+    } catch (error) {
+      if (watchdog.signal.aborted && !signal.aborted) throw new ModelStalled("model stalled");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async respond(generation: number, signal: AbortSignal): Promise<void> {
-    for (let step = 0; step < 5; step++) {
+    let finished = false;
+    for (let step = 0; step < MAX_STEPS; step++) {
       const splitter = new SentenceSplitter();
       this.partial = "";
       let calls: ToolCall[] = [];
-      for await (const event of this.deps.llm.stream(this.messages, TOOLS, signal)) {
+      for await (const event of this.streamStep(signal)) {
         if (generation !== this.generation) return;
         if (event.type === "text") {
           for (const sentence of splitter.push(event.text)) this.partial += this.say(sentence);
@@ -393,14 +426,24 @@ export class CallSession {
           this.messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(this.runTool(call)) });
         }
         this.partial = "";
-        if (this.endRequested) break;
+        if (this.endRequested) {
+          finished = true;
+          break;
+        }
         continue;
       }
       if (spoken) this.messages.push({ role: "assistant", content: spoken });
       this.partial = "";
+      finished = true;
       break;
     }
     if (generation !== this.generation) return;
+    if (!finished) {
+      // Every step asked for another tool. Say so rather than leave the caller in silence.
+      this.messages.push({ role: "assistant", content: UNFINISHED_LINE });
+      this.deps.send({ type: "text", token: `${UNFINISHED_LINE} `, last: false });
+      this.line("agent", UNFINISHED_LINE);
+    }
     this.deps.send({ type: "text", token: "", last: true });
     if (this.endRequested && !this.ended) {
       this.ended = true;

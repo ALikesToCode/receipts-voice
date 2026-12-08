@@ -233,6 +233,33 @@ describe("CallSession", () => {
     const { spoken, sql, say } = await startCall(llm);
     await say("Hello?");
     expect(spoken()).toMatch(/having trouble/);
-    expect(sql.all(`SELECT text FROM lines WHERE role = 'system'`)).toEqual([{ text: "Model error: Error: upstream 503" }]);
+    expect(sql.all(`SELECT text FROM lines WHERE role = 'system'`)).toEqual([{ text: "Model error (HTTP 503)." }]);
+  });
+
+  it("gives up on a model that goes quiet and says so", async () => {
+    const llm: Llm = {
+      async *stream(_messages, _tools, signal) {
+        yield { type: "text", text: "Let me check. " };
+        await new Promise((resolve) => signal.addEventListener("abort", resolve));
+        throw new DOMException("aborted", "AbortError");
+      },
+    };
+    const sql = memorySql();
+    const sent: Array<Record<string, unknown>> = [];
+    const session = new CallSession({ sql, llm, send: (m) => sent.push(m), now: () => MONDAY, stallMs: 20 });
+    await session.handle(JSON.stringify({ type: "setup", callSid: "CA-stall" }));
+    await session.handle(JSON.stringify({ type: "prompt", voicePrompt: "Any openings?", last: true }));
+    const spoken = sent.filter((m) => m.type === "text").map((m) => m.token).join("");
+    expect(spoken).toBe("Let me check. Sorry, that's taking me longer than it should. Could you say that again?");
+    expect(sql.all(`SELECT text FROM lines WHERE role = 'system'`)).toEqual([{ text: "The model took too long to answer." }]);
+  });
+
+  it("speaks up when the model keeps calling tools", async () => {
+    const llm = new ScriptedLlm(Array.from({ length: 6 }, () => [call("find_openings", { day: "friday" })]));
+    const { spoken, say, sent } = await startCall(llm);
+    await say("What's open Friday?");
+    expect(llm.calls).toHaveLength(5);
+    expect(spoken()).toBe("Sorry, I couldn't finish that. Could you say it again? ");
+    expect(sent.at(-1)).toEqual({ type: "text", token: "", last: true });
   });
 });
