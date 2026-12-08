@@ -124,7 +124,7 @@ ${audit(total)}
 ${judgeScript(true)}
 <h2>Recent calls</h2>
 ${calls.length ? `<ul class="calls">${rows}</ul>` : "<p>No calls yet. Receipts appear here when a call starts.</p>"}
-<footer>Only the last two digits of the caller’s number are shown. Starting a call clears records older than 14 days.</footer>`);
+<footer>Only the last two digits of the caller’s number are shown. Starting a call clears records older than 45 days.</footer>`);
 }
 
 type Item = { at: number; order: number; html: string };

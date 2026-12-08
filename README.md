@@ -89,7 +89,7 @@ The tests cover:
 ## Privacy and safety
 
 - Twilio's signature is checked on `/voice`, `/voice/after` and the WebSocket upgrade. Without an auth token, requests are refused unless `DEV=1`.
-- Only the last two digits of the caller's number are stored. Starting a call clears records older than 14 days.
+- Only the last two digits of the caller's number are stored. Starting a call clears records older than 45 days.
 - Juno asks only for a first and last name, never for dates of birth, insurance or other details. All patients and the clinic are invented.
 - Calls are listed publicly on the landing page so judges can see them; the page says so.
 

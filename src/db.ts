@@ -80,7 +80,8 @@ export function nextSeq(sql: Sql, table: "lines" | "receipts" | "gate" | "faults
   return (row?.n ?? 0) + 1;
 }
 
-const RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+// Long enough for a call recorded for the demo video to last until judging ends.
+const RETENTION_MS = 45 * 24 * 60 * 60 * 1000;
 
 /** Delete calls, and everything attached to them, older than the retention window. */
 export function pruneOldCalls(sql: Sql, now: number): void {
