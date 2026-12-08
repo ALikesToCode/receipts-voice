@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CallSession, receiptCode, SentenceSplitter } from "../src/agent";
 import { CORRECTION } from "../src/gate";
 import type { ChatMessage, Llm, LlmEvent, ToolSpec } from "../src/llm";
@@ -295,6 +295,70 @@ describe("CallSession", () => {
     const seen = llm.calls.at(-1)!;
     expect(lastTool(seen)).toMatchObject({ api_said: { ok: true } });
     expect(JSON.stringify(seen.filter((m) => m.role === "tool"))).not.toMatch(/verdict|check_id|instruction/);
+  });
+
+  it("cancels the hang-up as soon as the caller talks over the goodbye", async () => {
+    const llm = new ScriptedLlm([[{ type: "text", text: "Goodbye!" }, call("end_call")]]);
+    const sql = memorySql();
+    const sent: Array<Record<string, unknown>> = [];
+    const session = new CallSession({ sql, llm, send: (m) => sent.push(m), now: () => MONDAY, endDelayMs: 30 });
+    await session.handle(JSON.stringify({ type: "setup", callSid: "CA-wait" }));
+    await session.handle(JSON.stringify({ type: "prompt", voicePrompt: "Thanks, bye.", last: true }));
+    await session.handle(JSON.stringify({ type: "interrupt", utteranceUntilInterrupt: "Good" }));
+    await new Promise((r) => setTimeout(r, 60));
+    expect(session.ended).toBe(false);
+    expect(sent.some((m) => m.type === "end")).toBe(false);
+  });
+
+  it("says goodbye at the time limit even if the caller has gone quiet", async () => {
+    vi.useFakeTimers();
+    try {
+      const { sent, session, sql } = await startCall(new ScriptedLlm([]));
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(sent.at(-2)).toMatchObject({ type: "text", token: expect.stringMatching(/ten-minute limit/) });
+      expect(sent.at(-1)).toMatchObject({ type: "end" });
+      expect(session.ended).toBe(true);
+      expect(sql.all(`SELECT text FROM lines WHERE role = 'agent' ORDER BY seq DESC LIMIT 1`)).toEqual([
+        { text: expect.stringMatching(/ten-minute limit/) },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("speaks up when the model returns nothing at all", async () => {
+    const { spoken, say } = await startCall(new ScriptedLlm([[{ type: "text", text: "" }]]));
+    await say("Hello?");
+    expect(spoken()).toBe("Sorry, I couldn't finish that. Could you say it again? ");
+  });
+
+  it("writes keypad acknowledgements to the transcript", async () => {
+    const { session, sql } = await startCall(new ScriptedLlm([]));
+    await session.handle(JSON.stringify({ type: "dtmf", digit: "9" }));
+    expect(sql.all(`SELECT text FROM lines WHERE role = 'agent' ORDER BY seq DESC LIMIT 1`)).toEqual([
+      { text: expect.stringMatching(/^Chaos mode on\./) },
+    ]);
+  });
+
+  it("says goodbye itself when the model ends the call without a word", async () => {
+    const llm = new ScriptedLlm([[call("end_call")]]);
+    const { spoken, sent, say } = await startCall(llm);
+    await say("That's all, bye.");
+    expect(spoken()).toBe("Thanks for calling Juniper Street Dental. Goodbye! ");
+    expect(sent.at(-1)).toMatchObject({ type: "end" });
+  });
+
+  it("never sends the caller's words straight after a tool result", async () => {
+    const llm = new ScriptedLlm([
+      [{ type: "text", text: "Bye!" }, call("end_call")],
+      [{ type: "text", text: "Sure." }],
+    ]);
+    const sql = memorySql();
+    const session = new CallSession({ sql, llm, send: () => {}, now: () => MONDAY, endDelayMs: 40 });
+    await session.handle(JSON.stringify({ type: "setup", callSid: "CA-order" }));
+    await session.handle(JSON.stringify({ type: "prompt", voicePrompt: "Bye.", last: true }));
+    await session.handle(JSON.stringify({ type: "prompt", voicePrompt: "Wait, one more thing.", last: true }));
+    expect(llm.calls[1]!.slice(-3).map((m) => m.role)).toEqual(["tool", "assistant", "user"]);
   });
 
   it("ends a call that runs past ten minutes", async () => {

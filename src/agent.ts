@@ -23,6 +23,7 @@ const MAX_STEPS = 5;
 const STALLED_LINE = "Sorry, that's taking me longer than it should. Could you say that again?";
 const TROUBLE_LINE = "Sorry, I'm having trouble right now. Please call back in a minute.";
 const UNFINISHED_LINE = "Sorry, I couldn't finish that. Could you say it again?";
+const GOODBYE_LINE = "Thanks for calling Juniper Street Dental. Goodbye!";
 /** The number is public and the credit is finite, so a demo call has a time limit. */
 const MAX_CALL_MS = 10 * 60_000;
 const LIMIT_LINE = "We've reached the ten-minute limit for this demo call. Thanks for calling Juniper Street Dental. Goodbye!";
@@ -215,6 +216,7 @@ export class CallSession {
   private partial = "";
   private endRequested = false;
   private hangUp: ReturnType<typeof setTimeout> | null = null;
+  private deadline: ReturnType<typeof setTimeout> | null = null;
   private gateNotes: string[] = [];
   private replacedThisReply = false;
   /** Keypad acknowledgements wait for the reply being spoken to finish. */
@@ -284,6 +286,7 @@ export class CallSession {
     this.callId = code;
     const now = this.now();
     this.startedAt = now.getTime();
+    this.deadline = setTimeout(() => this.timeUp(), MAX_CALL_MS);
     pruneOldCalls(sql, now.getTime());
     const from = String(msg.from ?? "");
     sql.run(
@@ -295,6 +298,23 @@ export class CallSession {
     this.messages = [{ role: "system", content: systemPrompt(now, code) }];
   }
 
+  /** Say goodbye at the time limit, even if the caller has gone quiet. */
+  private timeUp(): void {
+    if (this.ended && !this.hangUp) return;
+    this.abortCurrent();
+    if (this.hangUp) clearTimeout(this.hangUp);
+    this.hangUp = null;
+    this.ended = false;
+    this.speak(LIMIT_LINE);
+    this.endCall(LIMIT_LINE, "time limit", true);
+  }
+
+  /** A line from the app itself, not the model: sent as its own reply and written to the transcript. */
+  private speak(text: string): void {
+    this.deps.send({ type: "text", token: text, last: true });
+    this.line("agent", text);
+  }
+
   private abortCurrent() {
     this.generation++;
     this.controller?.abort();
@@ -303,6 +323,7 @@ export class CallSession {
 
   interrupt(heard: string): void {
     const said = heard.trim();
+    this.keepOpen();
     if (this.controller) {
       // Still generating: stop, and record only what Twilio says the caller heard.
       // Text that was sent but not yet spoken never reached the caller.
@@ -333,7 +354,7 @@ export class CallSession {
   }
 
   private flushAcks(): void {
-    for (const ack of this.pendingAcks.splice(0)) this.deps.send({ type: "text", token: ack, last: true });
+    for (const ack of this.pendingAcks.splice(0)) this.speak(ack);
   }
 
   private refreshInstructions() {
@@ -346,26 +367,29 @@ export class CallSession {
     return this.deps.sql.all<{ v: number }>(`SELECT ${column} AS v FROM calls WHERE id = ?`, this.callId)[0]?.v === 1;
   }
 
+  /** "Actually, one more thing": the caller spoke before the hang-up went out. */
+  private keepOpen(): void {
+    if (!this.ended || !this.hangUp) return;
+    clearTimeout(this.hangUp);
+    this.hangUp = null;
+    this.ended = false;
+    this.endRequested = false;
+    this.line("system", "The caller kept talking, so the call stays open.");
+  }
+
   async startTurn(text: string): Promise<void> {
-    if (this.ended && this.hangUp && text.trim()) {
-      // "Actually, one more thing": the caller spoke before the hang-up went out.
-      clearTimeout(this.hangUp);
-      this.hangUp = null;
-      this.ended = false;
-      this.endRequested = false;
-      this.line("system", "The caller kept talking, so the call stays open.");
-    }
+    if (text.trim()) this.keepOpen();
     if (!this.callId || this.ended || !text.trim()) return;
     this.abortCurrent();
     if (this.now().getTime() - this.startedAt >= MAX_CALL_MS) {
       this.line("caller", text);
-      this.deps.send({ type: "text", token: LIMIT_LINE, last: true });
-      this.line("agent", LIMIT_LINE);
-      this.endCall(LIMIT_LINE, "time limit", true);
+      this.timeUp();
       return;
     }
     const generation = this.generation;
     this.turn++;
+    // A tool result must be followed by the model's turn, never straight by the caller's.
+    if (this.messages.at(-1)?.role === "tool") this.messages.push({ role: "assistant", content: "..." });
     const last = this.messages[this.messages.length - 1];
     if (last?.role === "user") last.content = `${last.content} ${text}`;
     else this.messages.push({ role: "user", content: text });
@@ -382,7 +406,9 @@ export class CallSession {
       const stalled = error instanceof ModelStalled;
       const status = /\b([45]\d\d)\b/.exec(String(error))?.[1];
       this.line("system", stalled ? "The model took too long to answer." : `Model error${status ? ` (HTTP ${status})` : ""}.`);
-      this.deps.send({ type: "text", token: stalled ? STALLED_LINE : TROUBLE_LINE, last: true });
+      const line = stalled ? STALLED_LINE : TROUBLE_LINE;
+      this.messages.push({ role: "assistant", content: line });
+      this.speak(line);
     } finally {
       if (this.controller === controller) this.controller = null;
       if (!this.controller) this.flushAcks();
@@ -487,17 +513,25 @@ export class CallSession {
         }
         continue;
       }
-      if (spoken) this.messages.push({ role: "assistant", content: spoken });
       this.partial = "";
+      // A step with no words and no tools would leave the caller in silence.
+      if (!spoken) break;
+      this.messages.push({ role: "assistant", content: spoken });
       finished = true;
       break;
     }
     if (generation !== this.generation) return;
     if (!finished) {
-      // Every step asked for another tool. Say so rather than leave the caller in silence.
+      // Every step asked for another tool, or the model said nothing. Say so rather than leave the caller in silence.
       this.messages.push({ role: "assistant", content: UNFINISHED_LINE });
       this.deps.send({ type: "text", token: `${UNFINISHED_LINE} `, last: false });
       this.line("agent", UNFINISHED_LINE);
+    }
+    if (this.endRequested && !reply.trim()) {
+      // The model ended the call without saying goodbye.
+      this.deps.send({ type: "text", token: `${GOODBYE_LINE} `, last: false });
+      this.line("agent", GOODBYE_LINE);
+      reply = GOODBYE_LINE;
     }
     this.deps.send({ type: "text", token: "", last: true });
     if (this.endRequested) this.endCall(reply, "caller finished");
@@ -589,6 +623,8 @@ export class CallSession {
 
   close(): void {
     this.abortCurrent();
+    if (this.deadline) clearTimeout(this.deadline);
+    if (this.hangUp) clearTimeout(this.hangUp);
     if (this.callId) this.deps.sql.run(`UPDATE calls SET ended_at = ? WHERE id = ?`, this.now().getTime(), this.callId);
   }
 }
