@@ -138,8 +138,8 @@ export function mentionedDates(sentence: string): string[] {
     `${String(MONTHS.indexOf(m[1]!.toLowerCase()) + 1).padStart(2, "0")}-${m[2]!.padStart(2, "0")}`);
 }
 
-// "Friday morning" names a time; "have a great evening" does not.
-const PART_OF_DAY = /(?<!\b(?:good|great|nice|lovely|wonderful|enjoy your|rest of your) )\b(morning|afternoon|evening)\b/gi;
+// "Friday morning" names a time; "have a great evening" and "Morning, Ana" do not.
+const PART_OF_DAY = /(?<!^\s*|\b(?:good|great|nice|lovely|wonderful|enjoy your|rest of your) )\b(morning|afternoon|evening)\b/gi;
 
 /** Names a time, weekday or date. A part of day alone ("this morning") does not. */
 function namesSlot(sentence: string): boolean {

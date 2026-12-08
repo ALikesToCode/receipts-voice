@@ -195,6 +195,8 @@ describe("ClaimGate", () => {
     expect(gate.check("T1", "You're booked for Friday morning.", [r], 1).allow).toBe(false);
     expect(gate.check("T1", "You're booked for Friday evening.", [r], 1).allow).toBe(false);
     expect(gate.check("T1", "You're booked for Friday, have a great evening!", [r], 1).allow).toBe(true);
+    const when = describeSlot(slot).replace(/, \w+ \d+ at/, " at");
+    expect(gate.check("T1", `Morning Ana, you're booked for ${when}.`, [r], 1).allow).toBe(true);
   });
 
   it("reads today next to a time, or as the day of the appointment, as the clinic's date", () => {
