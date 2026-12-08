@@ -38,7 +38,7 @@ const CLAUSE_SPLIT = /[,;—]|:(?!\d)|\s(?:and|but|so|then)\s/i;
 // what the system said and contradicts it. Without the contrast, it still counts.
 const REPORTED = /\b(said|says|reported|reports|claimed|claims|returned|told me)\b/i;
 const CONTRAST = /\b(but|however|though|although|yet|instead)\b/i;
-const OPENINGS = /\b(open|opening|openings|available|availability|free)\b/i;
+const OPENINGS = /\b(open|opening|openings|available|availability|free)\b|^(?:or|either)\b|\b(?:i|we) have\b|\byou (?:want|wanted|asked for|requested)\b/i;
 // Future tense that still promises the slot: "We'll see you Friday at 1 PM",
 // "Your appointment will be on Friday at 1 PM".
 const PROMISED = /\b(?:(?:i'?ll|we'?ll|i will|we will) )?see you\b|\b(?:will|'ll) be (?:on|at|for|in)\b/gi;
@@ -240,6 +240,22 @@ export class ClaimGate {
     return segments(sentence.replace(/[‘’]/g, "'")).some(restates) ? last : null;
   }
 
+  /** An active booking that a receipt in this call touched, at the slot the sentence names. */
+  private recordsShow(callId: string, sentence: string, receipts: Receipt[], named: string[]): Booking | null {
+    const ids = new Set<string>();
+    for (const r of receipts) {
+      if (r.bookingId) ids.add(r.bookingId);
+      for (const b of r.observed) ids.add(b.id);
+    }
+    for (const id of ids) {
+      const b = this.ledger.get(callId, id);
+      if (b?.status !== "active") continue;
+      if (named.length && !named.includes(b.patient.toLowerCase())) continue;
+      if (matchesWhen(sentence, b.slot)) return b;
+    }
+    return null;
+  }
+
   /** Every claim in the sentence must be backed; the first one that isn't blocks it. */
   check(callId: string, sentence: string, receipts: Receipt[], turn: number): GateDecision {
     const failed = this.restatesFailedSlot(callId, sentence, receipts);
@@ -281,6 +297,11 @@ export class ClaimGate {
       }
       return { kind, allow: false, reason: "the latest change failed its check", spoken: this.correction(callId, latest) };
     }
+    // "Your appointment is on Friday at 1:30 PM" states where a booking from this call is
+    // now. When the records show exactly that, it is true, even if a change failed to
+    // put it there: the caller needs to hear it.
+    const shown = kind === "book" && mentionedTimes(sentence).length ? this.recordsShow(callId, sentence, receipts, named) : null;
+    if (shown) return { kind, allow: true, reason: `matches the records: ${shown.id} is at ${describeSlot(shown.slot)}`, spoken: sentence };
     const backing = this.backing(callId, kind, receipts, turn);
     if (!backing.length) {
       return { kind, allow: false, reason: `no verified ${kind} receipt backs this`, spoken: BLOCKED_LINE };

@@ -310,6 +310,9 @@ describe("after a change fails its check", () => {
       `I can try moving it to ${asked.replace(/^\w+ at /, "")} again, or leave it at ${landed.replace(/^\w+ at /, "")}.`,
       `You could keep ${landed} or try ${asked} again.`,
       `Would you like me to try the move to ${asked.replace(" at", `, ${askedDate} at`)} again, or would you prefer a different time?`,
+      `Your appointment is on ${landed}.`,
+      `I have ${asked}, or ${landed.replace(/^\w+ at /, "")}.`,
+      `So you want ${asked}.`,
     ]) {
       expect(gate.check("T1", said, receipts, 2).allow, said).toBe(true);
     }
