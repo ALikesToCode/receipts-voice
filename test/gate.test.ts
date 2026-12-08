@@ -478,6 +478,7 @@ describe("after a change fails its check", () => {
     expect(booked.verdict).toBe("failed");
     expect(gate.check("T1", "Thanks for calling this morning!", [booked], 1).allow).toBe(true);
     expect(gate.check("T1", "See you Tuesday morning!", [booked], 1).allow).toBe(false);
+    expect(gate.check("T1", "We'll see you in the morning!", [booked], 1).allow).toBe(false);
   });
 
   it("says what the records show in place of a false move confirmation after a dropped move", () => {

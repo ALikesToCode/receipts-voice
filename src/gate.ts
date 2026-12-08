@@ -274,7 +274,10 @@ export class ClaimGate {
     const restates = (text: string) =>
       !text.endsWith("?") && !FUTURE.test(text.replace(PROMISED, " ")) && !CONDITIONAL.test(text) && !NEGATION.test(text) &&
       !OPENINGS.test(text) && !CALENDAR_TALK.test(text) && !(contrast && REPORTED.test(text)) &&
-      namesSlot(text) && matchesWhen(text, last.requestedSlot!) && !(landed && matchesWhen(text, landed));
+      // "We'll see you in the afternoon" promises the slot, though "thanks for calling
+      // this afternoon" does not.
+      (namesSlot(text) || (text.search(PROMISED) >= 0 && text.search(PART_OF_DAY) >= 0)) &&
+      matchesWhen(text, last.requestedSlot!) && !(landed && matchesWhen(text, landed));
     return segments(sentence.replace(/[‘’]/g, "'")).some(restates) ? last : null;
   }
 
