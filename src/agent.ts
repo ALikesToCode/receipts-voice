@@ -189,9 +189,9 @@ function parseArgs(raw: string): Record<string, string> {
 const KEY_MODES: Record<string, { column: "chaos" | "blind"; name: string; on: string; off: string }> = {
   "9": {
     column: "chaos",
-    name: "test mode",
-    on: "Test mode on. The booking system will now fail on purpose, and I have to catch it.",
-    off: "Test mode off. The booking system is back to normal.",
+    name: "chaos mode",
+    on: "Chaos mode on. The booking system will now fail on purpose, and I have to catch it.",
+    off: "Chaos mode off. The booking system is back to normal.",
   },
   "8": {
     column: "blind",
@@ -213,6 +213,8 @@ export class CallSession {
   private endRequested = false;
   private gateNotes: string[] = [];
   private replacedThisReply = false;
+  /** Keypad acknowledgements wait for the reply being spoken to finish. */
+  private pendingAcks: string[] = [];
   ended = false;
   private now: () => Date;
   private ledger: Ledger;
@@ -322,7 +324,12 @@ export class CallSession {
     const on = sql.all<{ v: number }>(`SELECT ${mode.column} AS v FROM calls WHERE id = ?`, this.callId)[0]?.v === 1;
     this.line("system", `Caller pressed ${digit}: ${mode.name} ${on ? "on" : "off"}.`);
     if (mode.column === "blind") this.refreshInstructions();
-    this.deps.send({ type: "text", token: on ? mode.on : mode.off, last: true });
+    this.pendingAcks.push(on ? mode.on : mode.off);
+    if (!this.controller) this.flushAcks();
+  }
+
+  private flushAcks(): void {
+    for (const ack of this.pendingAcks.splice(0)) this.deps.send({ type: "text", token: ack, last: true });
   }
 
   private refreshInstructions() {
@@ -366,6 +373,7 @@ export class CallSession {
       this.deps.send({ type: "text", token: stalled ? STALLED_LINE : TROUBLE_LINE, last: true });
     } finally {
       if (this.controller === controller) this.controller = null;
+      if (!this.controller) this.flushAcks();
     }
   }
 

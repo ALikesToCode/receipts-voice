@@ -119,7 +119,7 @@ describe("CallSession", () => {
     });
     const { sql, spoken, session, say } = await startCall(llm);
     await session.handle(JSON.stringify({ type: "dtmf", digit: "9" }));
-    expect(spoken()).toMatch(/^Test mode on\./);
+    expect(spoken()).toMatch(/^Chaos mode on\./);
     await say("Book me a cleaning on Tuesday. Ana Lima.");
     expect(spoken()).toContain(`${CORRECTION} That booking isn't in our records.`);
     expect(spoken()).not.toMatch(/You're booked/);
@@ -150,7 +150,7 @@ describe("CallSession", () => {
     const instructions = llm.calls.at(-1)![0]!;
     expect(instructions.role === "system" && instructions.content).toMatch(/stopped these sentences[\s\S]*You're booked[\s\S]*heard nothing for it/);
     expect(sql.all(`SELECT text FROM lines WHERE role = 'system'`)).toEqual([
-      { text: "Caller pressed 9: test mode on." },
+      { text: "Caller pressed 9: chaos mode on." },
       { text: "Caller pressed 8: blind mode on." },
     ]);
   });
@@ -246,6 +246,25 @@ describe("CallSession", () => {
     await say("Hi.");
     expect(sql.all(`SELECT role, text FROM lines ORDER BY seq LIMIT 1`)).toEqual([{ role: "agent", text: WELCOME }]);
     expect(llm.calls[0]![0]!.content).toContain(`already greeted the caller for you: "${WELCOME}"`);
+  });
+
+  it("waits for the reply to finish before acknowledging a key press", async () => {
+    let release = () => {};
+    const llm: Llm = {
+      async *stream() {
+        yield { type: "text", text: "Tuesday at 9 AM is open. " };
+        await new Promise<void>((resolve) => (release = resolve));
+        yield { type: "text", text: "Want it?" };
+      },
+    };
+    const { spoken, session, say } = await startCall(llm);
+    const turn = say("Anything Tuesday?");
+    while (!spoken().includes("open")) await new Promise((r) => setTimeout(r, 1));
+    await session.handle(JSON.stringify({ type: "dtmf", digit: "9" }));
+    expect(spoken()).not.toContain("Chaos");
+    release();
+    await turn;
+    expect(spoken()).toBe("Tuesday at 9 AM is open. Want it? Chaos mode on. The booking system will now fail on purpose, and I have to catch it.");
   });
 
   it("ends a call that runs past ten minutes", async () => {

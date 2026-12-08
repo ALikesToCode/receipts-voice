@@ -169,7 +169,7 @@ ${api ? `<div class="muted">${api}</div>` : ""}<div>Checker read the records: ${
     items.push({
       at: f.at,
       order: f.seq * 10 + 3,
-      html: `<li class="sys">Behind the scenes, test mode made the booking system misbehave: ${esc(f.op)} ${esc(f.fault.replace("_", " "))} (${esc(f.detail)}).</li>`,
+      html: `<li class="sys">Behind the scenes, chaos mode made the booking system misbehave: ${esc(f.op)} ${esc(f.fault.replace("_", " "))} (${esc(f.detail)}).</li>`,
     });
   }
   items.sort((a, b) => a.at - b.at || a.order - b.order);

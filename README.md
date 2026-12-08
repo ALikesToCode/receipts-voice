@@ -19,7 +19,7 @@ Voice agents that take actions tend to trust their tools. The booking API return
 3. **The booking system** it calls behaves like a flaky real integration: it can report success when the write did not happen.
 4. **The checker** runs after every change. It reads the clinic's records itself and writes a receipt, verified or failed. For a booking it checks the returned ID against the requested patient and slot. The model gets the verdict in the tool result.
 5. **The claim gate** checks each proposed sentence before sending it to Twilio. A recognized claim such as booked, moved, cancelled or "all set" goes through only if a verified receipt backs it, for the same patient, day and time, and the records still agree. Otherwise the caller hears a plain correction instead, and the model is told which sentence was stopped.
-6. **The receipts page** for each call shows the transcript, each check, each blocked claim and each fault that test mode injected.
+6. **The receipts page** for each call shows the transcript, each check, each blocked claim and each fault that chaos mode injected.
 
 So there are two layers. The model is told the truth, and the gate stops a false "done" even if the model ignores the truth or never saw it.
 
@@ -27,7 +27,7 @@ So there are two layers. The model is told the truth, and the gate stops a false
 
 - "Hi, I'm Sam Rivera. Can you move my cleaning to Friday afternoon?" (Sam Rivera is a test patient who already has a booking.)
 - "Book me a check-up for Tuesday morning."
-- **Press 9** to turn on test mode. The booking system now fails on purpose, in a fixed cycle: one change is dropped, the next lands in a later slot, the next works. Cancels are ignored every other time. Each time it still reports success, and Juno has to catch it.
+- **Press 9** to turn on chaos mode. The booking system now fails on purpose, in a fixed cycle: one change is dropped, the next lands in a later slot, the next works. Cancels are ignored every other time. Each time it still reports success, and Juno has to catch it.
 - **Press 8** as well to turn on blind mode. Juno no longer sees the checker's verdicts and is told to trust the booking system, like an ordinary agent. Now only the claim gate stands between the caller and a false "done".
 - Ask for your receipt code, then find your call on the landing page.
 
@@ -45,7 +45,7 @@ You don't need a phone to try it. The simulator speaks the Conversation Relay pr
 
 ```sh
 pnpm sim                      # book, move, ask for the receipt code
-pnpm sim --chaos              # same call with test mode on
+pnpm sim --chaos              # same call with chaos mode on
 pnpm sim --chaos --blind      # and blind mode, so the gate has to step in
 pnpm sim "Book me Friday at 2 PM, I'm Ana Lima" "Yes"
 ```
