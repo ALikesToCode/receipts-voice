@@ -267,6 +267,24 @@ describe("CallSession", () => {
     expect(spoken()).toBe("Tuesday at 9 AM is open. Want it? Chaos mode on. The booking system will now fail on purpose, and I have to catch it.");
   });
 
+  it("keeps the call open when the caller speaks before the hang-up", async () => {
+    const llm = new ScriptedLlm([
+      [{ type: "text", text: "Have a great day!" }, call("end_call")],
+      [{ type: "text", text: "Sure, which appointment?" }],
+    ]);
+    const sql = memorySql();
+    const sent: Array<Record<string, unknown>> = [];
+    const session = new CallSession({ sql, llm, send: (m) => sent.push(m), now: () => MONDAY, endDelayMs: 40 });
+    await session.handle(JSON.stringify({ type: "setup", callSid: "CA-more" }));
+    await session.handle(JSON.stringify({ type: "prompt", voicePrompt: "Great, thanks.", last: true }));
+    expect(session.ended).toBe(true);
+    await session.handle(JSON.stringify({ type: "prompt", voicePrompt: "Actually, cancel one.", last: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(session.ended).toBe(false);
+    expect(sent.some((m) => m.type === "end")).toBe(false);
+    expect(sent.filter((m) => m.type === "text").map((m) => m.token).join("")).toContain("Sure, which appointment?");
+  });
+
   it("ends a call that runs past ten minutes", async () => {
     const llm = new ScriptedLlm([]);
     let now = MONDAY;

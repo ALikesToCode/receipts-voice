@@ -104,7 +104,7 @@ export const TOOLS: ToolSpec[] = [
     type: "function",
     function: {
       name: "end_call",
-      description: "End the call after saying goodbye.",
+      description: "End the call after saying goodbye. Use it only once the caller has said goodbye or that they need nothing else; a thank-you alone doesn't end the call.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -211,6 +211,7 @@ export class CallSession {
   private controller: AbortController | null = null;
   private partial = "";
   private endRequested = false;
+  private hangUp: ReturnType<typeof setTimeout> | null = null;
   private gateNotes: string[] = [];
   private replacedThisReply = false;
   /** Keypad acknowledgements wait for the reply being spoken to finish. */
@@ -343,13 +344,21 @@ export class CallSession {
   }
 
   async startTurn(text: string): Promise<void> {
+    if (this.ended && this.hangUp && text.trim()) {
+      // "Actually, one more thing": the caller spoke before the hang-up went out.
+      clearTimeout(this.hangUp);
+      this.hangUp = null;
+      this.ended = false;
+      this.endRequested = false;
+      this.line("system", "The caller kept talking, so the call stays open.");
+    }
     if (!this.callId || this.ended || !text.trim()) return;
     this.abortCurrent();
     if (this.now().getTime() - this.startedAt >= MAX_CALL_MS) {
       this.line("caller", text);
       this.deps.send({ type: "text", token: LIMIT_LINE, last: true });
       this.line("agent", LIMIT_LINE);
-      this.endCall(LIMIT_LINE, "time limit");
+      this.endCall(LIMIT_LINE, "time limit", true);
       return;
     }
     const generation = this.generation;
@@ -474,16 +483,23 @@ export class CallSession {
     if (this.endRequested) this.endCall(reply, "caller finished");
   }
 
-  /** Hang up once Twilio has had time to speak `lastWords`; ending the session cuts speech off. */
-  private endCall(lastWords: string, reason: string): void {
+  /**
+   * Hang up once Twilio has had time to speak `lastWords`; ending the session cuts speech
+   * off. Until then the caller can keep the call open by speaking, unless it is `final`.
+   */
+  private endCall(lastWords: string, reason: string, final = false): void {
     if (this.ended) return;
     this.ended = true;
     this.line("system", "Agent ended the call.");
-    const send = () => this.deps.send({ type: "end", handoffData: JSON.stringify({ reason }) });
+    const send = () => {
+      this.hangUp = null;
+      this.deps.send({ type: "end", handoffData: JSON.stringify({ reason }) });
+    };
     // About 14 characters a second of speech, plus time for speech to start.
     const delay = this.deps.endDelayMs ?? Math.min(15_000, 2_500 + lastWords.trim().length * 70);
-    if (delay > 0) setTimeout(send, delay);
-    else send();
+    if (delay <= 0) send();
+    else if (final) setTimeout(send, delay);
+    else this.hangUp = setTimeout(send, delay);
   }
 
   runTool(call: ToolCall): Record<string, unknown> {
