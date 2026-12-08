@@ -11,6 +11,8 @@ function html(body: string, status = 200): Response {
       "content-type": "text/html; charset=utf-8",
       "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:",
       "x-content-type-options": "nosniff",
+      // Receipts change during a call; a cached page would hide new checks.
+      "cache-control": "no-store",
     },
   });
 }
@@ -25,8 +27,9 @@ async function fromTwilio(request: Request, env: Env, urls: string[], params: Re
   return isValidSignature(env.TWILIO_AUTH_TOKEN, request.headers.get("x-twilio-signature"), urls, params);
 }
 
-async function formParams(request: Request): Promise<Record<string, string>> {
-  const form = await request.formData();
+async function formParams(request: Request): Promise<Record<string, string> | null> {
+  const form = await request.formData().catch(() => null);
+  if (!form) return null;
   const params: Record<string, string> = {};
   for (const [key, value] of form.entries()) if (typeof value === "string") params[key] = value;
   return params;
@@ -48,12 +51,14 @@ export default {
 
     if (url.pathname === "/voice" && request.method === "POST") {
       const params = await formParams(request);
+      if (!params) return new Response("expected a form", { status: 400 });
       if (!(await fromTwilio(request, env, [url.href], params))) return new Response("forbidden", { status: 403 });
       return xml(conversationRelayTwiml(url.origin));
     }
 
     if (url.pathname === "/voice/after" && request.method === "POST") {
       const params = await formParams(request);
+      if (!params) return new Response("expected a form", { status: 400 });
       if (!(await fromTwilio(request, env, [url.href], params))) return new Response("forbidden", { status: 403 });
       return xml(HANGUP_TWIML);
     }
@@ -62,11 +67,11 @@ export default {
 
     if (url.pathname === "/") return html(landingPage(env.PUBLIC_PHONE ?? "", await clinic.listCalls()));
 
-    const receipt = /^\/(api\/)?r\/([A-Z0-9]{4})$/.exec(url.pathname);
+    const receipt = /^\/(api\/)?r\/([A-Za-z0-9]{4})$/.exec(url.pathname);
     if (receipt) {
-      const detail = await clinic.getCall(receipt[2]!);
+      const detail = await clinic.getCall(receipt[2]!.toUpperCase());
       if (!detail) return html("<p>No call with that receipt code.</p>", 404);
-      if (receipt[1]) return Response.json(detail);
+      if (receipt[1]) return Response.json(detail, { headers: { "cache-control": "no-store" } });
       return html(callPage(detail));
     }
 
