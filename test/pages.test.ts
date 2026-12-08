@@ -36,7 +36,7 @@ describe("judge pages", () => {
     expect(page).toContain("Verified changes</dt><dd>1");
     expect(page).toContain("Injected faults</dt><dd>2");
     expect(page).toContain("&lt;unverified move&gt;");
-    expect(page).toContain("Juno said instead");
+    expect(page).toContain("Sent to the phone instead");
     expect(page).toContain("Judge call script");
     expect(page).not.toContain("Refresh receipt");
     expect(callPage({ ...detail, call: { ...detail.call, ended_at: null } })).toContain("Refresh receipt");

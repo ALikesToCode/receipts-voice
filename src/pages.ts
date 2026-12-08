@@ -162,7 +162,7 @@ ${api ? `<div class="muted">${api}</div>` : ""}<div>Checker read the records: ${
       order: g.seq * 10 + 2,
       html: allowed
         ? `<li class="sys">Gate allowed a ${esc(g.kind)} claim: ${esc(g.reason)}</li>`
-        : `<li><div class="card warn"><span class="k">Claim blocked</span><div>The model wrote: <em>"${esc(g.sentence)}"</em></div><div class="muted">${esc(g.reason)}</div><div>${g.spoken ? `Juno said instead: "${esc(g.spoken)}"` : "Dropped: this reply had already been corrected."}</div></div></li>`,
+        : `<li><div class="card warn"><span class="k">Claim blocked</span><div>The model wrote: <em>"${esc(g.sentence)}"</em></div><div class="muted">${esc(g.reason)}</div><div>${g.spoken ? `Sent to the phone instead: "${esc(g.spoken)}"` : "Dropped: this reply had already been corrected."}</div></div></li>`,
     });
   }
   for (const f of d.faults) {
