@@ -47,7 +47,7 @@ This is an English-language demo with synthetic records. The checker is independ
 
 ## Testing instructions for judges
 
-Dial the submitted number. Use the invented name Ana Lima. Ask for the first Tuesday morning cleaning and confirm the time. Press **9** and ask to move it to Friday afternoon, once. Confirm the offered slot. Press **8**, leave Chaos on and ask to try the move again. Ask for the receipt code and open it under **Recent calls** on the demo site. No login is required. The call transcript is public, so please use fictional details.
+Dial the submitted number. Use the invented name Ana Lima. Ask for the first Tuesday morning cleaning and confirm the time. Press **9** and ask to move it to Friday afternoon. Confirm the offered slot. Press **8**, leave Chaos on and ask to try the move again. Ask for the receipt code and open it under **Recent calls** on the demo site. No login is required. The call transcript is public, so please use fictional details.
 
 ## Fields to fill at launch
 

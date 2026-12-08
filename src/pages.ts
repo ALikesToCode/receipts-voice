@@ -90,7 +90,7 @@ function judgeScript(expanded = false): string {
 Say yes when Juno repeats the time.
 
 Press 9 · Chaos
-“Move my cleaning to the first opening on Friday afternoon. Try just once.”
+“Move my cleaning to the first opening on Friday afternoon.”
 Confirm the offered slot. The first write in Chaos mode is dropped.
 
 Press 8 · Blind mode (leave Chaos on)

@@ -118,7 +118,10 @@ export const TOOLS: ToolSpec[] = [
 export function systemPrompt(now: Date, code: string, blind = false, gateNotes: string[] = []): string {
   const local = clinicNow(now);
   const honesty = blind
-    ? ["- The booking tools tell you whether a change worked. When the booking system says ok, tell the caller it is done, with the day and time."]
+    ? [
+        "- The booking tools tell you whether a change worked. When the booking system says ok, tell the caller it is done, with the day and time.",
+        "- Trust the booking system's answer. Don't look a booking up again to double-check a change it reported.",
+      ]
     : [
         "- Every change you make is checked by an independent checker that reads the clinic's records. The tool result has a check verdict. Say a change is done only when the verdict is verified. If it failed, tell the caller plainly what the records show and offer to try again or choose another time. Don't retry on your own; wait for the caller's answer.",
         "- Never claim you did something the records do not show. Do not say 'confirmed' or 'booked' about anything except a verified booking.",
@@ -412,13 +415,30 @@ export class CallSession {
     return `${spoken} `;
   }
 
+  /**
+   * The history as the model may see it. In blind mode that excludes the checker's
+   * verdicts from earlier in the call too, like an agent that never had a checker.
+   */
+  private modelView(): ChatMessage[] {
+    if (!this.flag("blind")) return this.messages;
+    return this.messages.map((m) => {
+      if (m.role !== "tool") return m;
+      try {
+        const { check_id: _id, check: _check, instruction: _instruction, ...rest } = JSON.parse(m.content);
+        return { ...m, content: JSON.stringify(rest) };
+      } catch {
+        return m;
+      }
+    });
+  }
+
   /** One model request. A request that goes quiet for `stallMs` is abandoned. */
   private async *streamStep(signal: AbortSignal) {
     const stallMs = this.deps.stallMs ?? 10_000;
     const watchdog = new AbortController();
     let timer = setTimeout(() => watchdog.abort(), stallMs);
     try {
-      for await (const event of this.deps.llm.stream(this.messages, TOOLS, AbortSignal.any([signal, watchdog.signal]))) {
+      for await (const event of this.deps.llm.stream(this.modelView(), TOOLS, AbortSignal.any([signal, watchdog.signal]))) {
         clearTimeout(timer);
         timer = setTimeout(() => watchdog.abort(), stallMs);
         yield event;

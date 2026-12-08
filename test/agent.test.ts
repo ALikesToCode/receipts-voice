@@ -285,6 +285,18 @@ describe("CallSession", () => {
     expect(sent.filter((m) => m.type === "text").map((m) => m.token).join("")).toContain("Sure, which appointment?");
   });
 
+  it("hides earlier checker verdicts from the model once blind mode is on", async () => {
+    const llm = bookingScript(() => "Let me know if you need anything else.");
+    const { session, say } = await startCall(llm);
+    await say("Book me on Tuesday. Ana Lima.");
+    expect(lastTool(llm.calls.at(-1)!).check.verdict).toBe("verified");
+    await session.handle(JSON.stringify({ type: "dtmf", digit: "8" }));
+    await say("Thanks.");
+    const seen = llm.calls.at(-1)!;
+    expect(lastTool(seen)).toMatchObject({ api_said: { ok: true } });
+    expect(JSON.stringify(seen.filter((m) => m.role === "tool"))).not.toMatch(/verdict|check_id|instruction/);
+  });
+
   it("ends a call that runs past ten minutes", async () => {
     const llm = new ScriptedLlm([]);
     let now = MONDAY;
