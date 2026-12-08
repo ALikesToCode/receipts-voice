@@ -207,6 +207,7 @@ describe("ClaimGate", () => {
     for (const said of [
       `You're booked for ${time} today.`, `See you ${time} today!`, `Your cleaning is at ${time} today.`,
       "You're booked for today.", "You're booked for today afternoon.", "Your cleaning is scheduled for today.",
+      "I've booked you for today.",
     ]) {
       expect(gate.check("T1", said, [r], 1).allow, said).toBe(false);
     }

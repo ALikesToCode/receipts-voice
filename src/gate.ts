@@ -44,7 +44,7 @@ const TODAY_AS_DATE = new RegExp([
   "(?<=\\d(?::\\d\\d)?(?: ?[ap]\\.?m\\.?)?,? )today\\b", // "3 PM today"
   "(?<=\\b(?:is|are|'s|'re|’s|’re)(?: still| now)? )today\\b", // "Your appointment is today"
   // "booked for today", but not "all set for today"
-  "(?<=\\b(?:booked|scheduled|reserved|down|moved|rescheduled|changed|switched) (?:for|to|on) )today\\b",
+  "(?<=\\b(?:booked|scheduled|reserved|down|moved|rescheduled|changed|switched)(?: (?:you|it|(?:your|the) \\w+))? (?:for|to|on) )today\\b",
 ].join("|"), "gi");
 // "I booked your check-up" is about a booking; "Confirmed!" may be about a move.
 const NAMES_BOOKING = /\b(?:book(?:ed|ing)?|schedul(?:e|ed)|reserv(?:e|ed))\b/i;
