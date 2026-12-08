@@ -23,5 +23,8 @@ describe("Twilio", () => {
     expect(twiml).toContain('dtmfDetection="true"');
     expect(twiml).toContain('action="https://receipts.example.dev/voice/after"');
     expect(twiml).toContain("it&apos;s done");
+    expect(twiml).toContain('ttsProvider="ElevenLabs"');
+    expect(twiml).toContain('transcriptionProvider="Deepgram"');
+    expect(twiml).toContain('hints="Juno, Juniper Street Dental, Ana Lima, Sam Rivera,');
   });
 });

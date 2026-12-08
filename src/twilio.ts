@@ -53,6 +53,12 @@ export function conversationRelayTwiml(origin: string): string {
     interruptible: "speech",
     dtmfDetection: "true",
     language: "en-US",
+    // Twilio's documented defaults, named so a platform change can't swap the voice.
+    ttsProvider: "ElevenLabs",
+    voice: "UgBBYS2sOqTuMpoF3BR0",
+    transcriptionProvider: "Deepgram",
+    // Names and words a caller is likely to say that speech recognition could miss.
+    hints: "Juno, Juniper Street Dental, Ana Lima, Sam Rivera, receipt code, cleaning, check-up, reschedule",
   };
   const attrText = Object.entries(attrs).map(([k, v]) => `${k}="${xmlEscape(v)}"`).join(" ");
   return (
