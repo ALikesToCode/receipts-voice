@@ -244,6 +244,19 @@ describe("claims within one reply", () => {
     expect(gate.check("T1", `I've moved your 9 AM cleaning to ${to}.`, [moved], 2).allow).toBe(false);
   });
 
+  it("reads a timeless move claim as the latest move", () => {
+    const { sql, api, verifier, ledger, gate } = world();
+    const seen = verifier.lookup("T1", 1, "Sam Rivera");
+    const first = ledger.openings("T1", { day: "thursday" })[0]!;
+    const ok = verifier.checkMove("T1", 2, "B-1001", first, api.move("T1", "B-1001", first), seen.observed[0]!.slot);
+    expect(ok.verdict).toBe("verified");
+    sql.run(`UPDATE calls SET chaos = 1 WHERE id = 'T1'`); // next move is dropped
+    const second = ledger.openings("T1", { day: "friday" })[0]!;
+    const dropped = verifier.checkMove("T1", 3, "B-1001", second, api.move("T1", "B-1001", second), first);
+    expect(dropped.verdict).toBe("failed");
+    expect(gate.check("T1", "Yes, I've moved your cleaning.", [seen, ok, dropped], 4).allow).toBe(false);
+  });
+
   it("checks both ends of a move and retires receipts for the old slot", () => {
     const { api, verifier, ledger, gate } = world();
     const seen = verifier.lookup("T1", 1, "Sam Rivera");
@@ -336,6 +349,13 @@ describe("after a change fails its check", () => {
     ]) {
       expect(gate.check("T1", said, receipts, 2).allow, said).toBe(true);
     }
+  });
+
+  it("lets an honest correction with instead of or rather than through", () => {
+    const { gate, receipts, asked, landed } = wrongSlotMove();
+    expect(gate.check("T1", `Your cleaning is on ${landed} instead of ${asked.replace(/^\w+ at /, "")}.`, receipts, 2).allow).toBe(true);
+    expect(gate.check("T1", `Your cleaning is on ${landed} rather than ${asked}.`, receipts, 2).allow).toBe(true);
+    expect(gate.check("T1", `You're booked for ${asked} instead of ${landed}.`, receipts, 2).allow).toBe(false);
   });
 
   it("does not let the real slot stand in for a claim that the change succeeded", () => {

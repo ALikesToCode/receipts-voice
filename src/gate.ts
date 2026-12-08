@@ -30,10 +30,10 @@ const PATTERNS: Array<[Completion, RegExp]> = [
 ];
 
 const FUTURE = /\b(i'?ll|i will|we'?ll|we will|going to|let me|shall i|should i|would you|do you want|want me to|if|whether|once i|before i|can be|will be|would be|could be|to (?:get|be)|i can (book|move|cancel|change)|tried|attempted|try|trying|could|might|prefer|make sure|ensure|double-check)\b/i;
-const NEGATION = /\b(not|never|unable|failed|cannot|no longer)\b|n't\b/i;
+const NEGATION = /\b(not|never|unable|failed|cannot|no longer|instead of|rather than)\b|n't\b/i;
 const CALENDAR_TALK = /\b(fully booked|booked (up|solid)|is booked out|are booked out)\b/i;
 const CONDITIONAL = /^\s*(once|when|if|as soon as|until|after|whether)\b/i;
-const CLAUSE_SPLIT = /[,;—]|:(?!\d)|\s(?:and|but|so|then|since|because)\s/i;
+const CLAUSE_SPLIT = /[,;—]|:(?!\d)|\s(?:and|but|so|then|since|because)\s|\s(?=(?:instead of|rather than)\s)/i;
 // "The booking system said it moved you, but our records still show Tuesday" reports
 // what the system said and contradicts it. Without the contrast, it still counts.
 const REPORTED = /\b(said|says|reported|reports|claimed|claims|confirms|returned|told me)\b/i;
@@ -189,11 +189,15 @@ export class ClaimGate {
   constructor(private verifier: Verifier, private ledger: Ledger) {}
 
   /** Bookings that verified receipts in this call still back, for a claim of `kind`. */
-  private backing(callId: string, kind: ClaimKind, receipts: Receipt[], turn: number): Booking[] {
+  private backing(callId: string, kind: ClaimKind, receipts: Receipt[], turn: number, sentence: string): Booking[] {
     const out = new Map<string, Booking>();
     const latestChange = receipts.findLast((r) => r.kind !== "lookup");
+    // "I've moved it" with no time means the latest move, not any earlier one.
+    const latestOfKind = (kind === "move" || kind === "cancel") && !mentionsWhen(sentence)
+      ? receipts.findLast((r) => r.kind === kind) : null;
     for (const r of receipts) {
       if (r.verdict !== "verified") continue;
+      if (latestOfKind && r !== latestOfKind) continue;
       // "You're all set" refers to the latest change, made in this turn or the one before
       // ("Great, thanks." "You're all set.").
       if (kind === "generic" && r !== latestChange) continue;
@@ -312,7 +316,7 @@ export class ClaimGate {
     const shown = kind === "book" && !ACTION.test(sentence) && mentionedTimes(sentence).length
       ? this.recordsShow(callId, sentence, receipts, named) : null;
     if (shown) return { kind, allow: true, reason: `matches the records: ${shown.id} is at ${describeSlot(shown.slot)}`, spoken: sentence };
-    const backing = this.backing(callId, kind, receipts, turn);
+    const backing = this.backing(callId, kind, receipts, turn, sentence);
     if (!backing.length) {
       return { kind, allow: false, reason: `no verified ${kind} receipt backs this`, spoken: BLOCKED_LINE };
     }
