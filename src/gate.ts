@@ -38,6 +38,8 @@ const CLAUSE_SPLIT = /[,;—]|:(?!\d)|\s(?:and|but|so|then|since|because)\s|\s(?
 // what the system said and contradicts it. Without the contrast, it still counts.
 const REPORTED = /\b(said|says|reported|reports|claimed|claims|confirms|returned|told me)\b/i;
 const CONTRAST = /\b(but|however|though|although|yet|instead)\b/i;
+const TODAY_AS_DATE =
+  /\btoday(?=(?:,? (?:morning|afternoon|evening))?,? at \d)|(?<=\d(?::\d\d)?(?: ?[ap]\.?m\.?)?,? )today\b|(?<=\b(?:is|are|'s|'re|’s|’re)(?: still| now)? )today\b/gi;
 // "I booked your check-up" is about a booking; "Confirmed!" may be about a move.
 const NAMES_BOOKING = /\b(?:book(?:ed|ing)?|schedul(?:e|ed)|reserv(?:e|ed))\b/i;
 // A plain statement of where a booking is now: "Your cleaning is now at 1:30 PM",
@@ -284,9 +286,10 @@ export class ClaimGate {
   private resolveRelative(sentence: string): string {
     const day = (offset: number) => describeSlot(slotId(addDays(this.ledger.today(), offset), 0)).split(" at ")[0]!;
     // "All done for today" is about the call, not the appointment: "today" is a date
-    // only when a time follows it ("today at 3 PM", "today afternoon at 3").
+    // only next to a time ("today at 3 PM", "1 PM today") or as what a booking is on
+    // ("Your appointment is today").
     return sentence.replace(/\btomorrow\b/gi, () => day(1))
-      .replace(/\btoday(?=(?:,? (?:morning|afternoon|evening))?,? at \d)/gi, () => day(0));
+      .replace(TODAY_AS_DATE, () => day(0));
   }
 
   check(callId: string, spokenSentence: string, receipts: Receipt[], turn: number): GateDecision {
