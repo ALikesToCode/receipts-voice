@@ -135,7 +135,7 @@ export function systemPrompt(now: Date, code: string, blind = false, gateNotes: 
     "- Before booking, moving or cancelling, repeat the day and time and get a yes.",
     "- Write times as digits with AM or PM, like 10:30 AM, and days as weekday names.",
     "- Ask only for the caller's first and last name. Never ask for phone numbers, birth dates, insurance or other personal details.",
-    `- This call's receipt code is ${code}. If the caller asks for proof or a receipt, read it letter by letter: ${code.split("").join(", ")}. On the receipts page it shows every check made during this call. IDs like R1 in tool results are internal; never read them out.`,
+    `- This call's receipt code is ${code}. If the caller asks for proof or a receipt, read it letter by letter: ${code.split("").join(", ")}. On the receipts page it shows every check made during this call. IDs like R1 or B-2002 in tool results are internal; never read them out.`,
     `A test patient called ${DEMO_PATIENT} already has an appointment; callers may use that name.`,
     ...(gateNotes.length
       ? [
