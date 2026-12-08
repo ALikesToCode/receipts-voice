@@ -428,6 +428,11 @@ describe("after a change fails its check", () => {
       expect(gate.check("T1", said, [seen, moved], 4).allow, said).toBe(false);
     }
     expect(gate.check("T1", "Yes, your appointment is confirmed this morning.", [seen, moved], 3).allow).toBe(false);
+    // Once a later lookup reads the booking again, it backs what the records show.
+    const reread = verifier.lookup("T1", 4, "Sam Rivera");
+    for (const said of ["You're still booked.", "Yes, your appointment is confirmed."]) {
+      expect(gate.check("T1", said, [seen, moved, reread], 5).allow, said).toBe(true);
+    }
     // A retry that worked speaks for itself.
     sql.run(`UPDATE calls SET chaos = 0 WHERE id = 'T1'`);
     const again = verifier.checkMove("T1", 3, "B-1001", slot, api.move("T1", "B-1001", slot), seen.observed[0]!.slot);

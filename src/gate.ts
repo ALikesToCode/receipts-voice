@@ -334,10 +334,13 @@ export class ClaimGate {
     // a booking claim too: "Confirmed!" right after a failed move is about the move.
     // A move that worked answers "Confirmed!", but not "I booked your check-up".
     // A claim that names no time, day or date ("Confirmed!", "Yes, it's moved this
-    // morning") answers about the latest change, whichever turn it was made in.
+    // morning") answers about the latest change, whichever turn it was made in,
+    // until a later lookup reads that booking again.
     const timeless = !namesSlot(sentence);
-    const latest = receipts.findLast((r) => {
+    const latest = receipts.findLast((r, i) => {
       if (r.kind === "lookup" || (!timeless && r.turn !== turn)) return false;
+      if (r.turn !== turn && r.verdict === "failed" && r.bookingId &&
+          receipts.slice(i + 1).some((l) => l.kind === "lookup" && l.observed.some((b) => b.id === r.bookingId))) return false;
       if (kind !== "generic" && r.kind !== kind && !(kind === "book" && (r.verdict === "failed" || (r.kind === "move" && !NAMES_BOOKING.test(sentence))))) return false;
       const patient = r.patient ?? r.observed.find((b) => b.id === r.bookingId)?.patient;
       return !named.length || (patient && named.includes(patient.toLowerCase()));
