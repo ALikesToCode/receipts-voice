@@ -509,6 +509,8 @@ export class CallSession {
           this.messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(this.runTool(call)) });
         }
         this.partial = "";
+        // A correction about what the tools just did matters more than one spoken before them.
+        this.replacedThisReply = false;
         if (this.endRequested) {
           finished = true;
           break;

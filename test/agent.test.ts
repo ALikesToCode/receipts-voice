@@ -180,6 +180,19 @@ describe("CallSession", () => {
     expect(sql.all("SELECT op, fault FROM faults")).toEqual([{ op, fault: "dropped" }]);
   });
 
+  it("still corrects a claim after a tool call when an earlier sentence was already replaced", async () => {
+    const llm = new ScriptedLlm([
+      [call("find_booking", { patient_name: "Sam Rivera" })],
+      [{ type: "text", text: "Confirmed, moving it now. " }, call("move_appointment", { booking_id: "B-1001", new_slot_id: "2026-12-11T14:00" })],
+      [{ type: "text", text: "Your cleaning is now on Friday at 2 PM." }],
+    ]);
+    const { spoken, session, say } = await startCall(llm);
+    for (const digit of ["9", "8"]) await session.handle(JSON.stringify({ type: "dtmf", digit }));
+    await say("Move it to Friday at 2, yes.");
+    expect(spoken()).toContain(`${CORRECTION} Our records show the appointment on Wednesday, December 9 at 10 AM.`);
+    expect(spoken()).not.toContain("couldn't finish");
+  });
+
   it("blocks a claim with the wrong time", async () => {
     const llm = bookingScript(() => "You're booked for Tuesday at 4:30 PM.");
     const { spoken, say } = await startCall(llm);
