@@ -25,18 +25,18 @@ const VISIT = "(?:appointment|booking|cleaning|check-?up|visit)";
 const PATTERNS: Array<[Completion, RegExp]> = [
   ["cancel", new RegExp(`\\b(cancel+ed|removed (your|the) ${VISIT}|(?:took|taken) (you|it) off (the|our) (calendar|schedule)|was able to cancel|managed to cancel)\\b`, "i")],
   ["move", new RegExp(`\\b(moved|rescheduled|switched (it|you|your ${VISIT})|changed (it|you|(?:your|the) ${VISIT})|changed to|updated (it|you|(?:your|the) ${VISIT})|move (?:is confirmed|went through)|${VISIT} is now (?:at |on |set for |for )?${DAY_WORD}|new (?:${VISIT} )?(?:time|slot) is|(?:was able|managed) to (?:move|reschedule|change|switch))`, "i")],
-  ["book", new RegExp(`\\b(booked|scheduled|reserved|confirmed|locked (you )?in|got you (down|in|on|for)|have you (down|on|for)|put you down|added you|(is|are|you'?re|you are) (all )?set for|(you'?re|you are) down for|(?:is|are|you're) on (?:the|our) (books|calendar|schedule)|(?:you're|you are) (?:in|on) for ${DAY_WORD}|${VISIT} is (?:still )?(?:at|on|for) ${DAY_WORD}|see you (?:on )?${DAY_WORD}|pencil(?:l)?ed you in|(?:was able|managed) to book)`, "i")],
-  ["generic", /\b(all set|all done|you'?re set|you are set|taken care of|good to go|that'?s done|it'?s done|(?:that|it) went through|success(?:ful(?:ly)?)?|(?:that'?s|it'?s|all) sorted|(?:everything|it|that)(?:'s| is| has been) updated)\b|\bdone[.!]?\s*$/i],
+  ["book", new RegExp(`\\b(booked|scheduled|reserved|confirm(?:ed|s)|locked (you )?in|got you (down|in|on|for)|have you (down|on|for)|put you down|added you|(is|are|you'?re|you are) (all )?set for|(you'?re|you are) down for|(?:is|are|you're) on (?:the|our) (books|calendar|schedule)|(?:you're|you are) (?:in|on) for ${DAY_WORD}|${VISIT} is (?:still )?(?:at|on|for) ${DAY_WORD}|see you (?:on )?${DAY_WORD}|pencil(?:l)?ed you in|(?:was able|managed) to book)`, "i")],
+  ["generic", /\b(all set|all done|you'?re set|you are set|taken care of|good to go|that'?s done|it'?s done|(?:that|it|the (?:first |second |last |new )?(?:move|change|booking|cancellation|reschedule)) (?:(?:actually|really|already|did|has|have) )*(?:went|go|gone) through|success(?:ful(?:ly)?)?|(?:that'?s|it'?s|all) sorted|(?:everything|it|that)(?:'s| is| has been) updated)\b|\bdone[.!]?\s*$/i],
 ];
 
 const FUTURE = /\b(i'?ll|i will|we'?ll|we will|going to|let me|shall i|should i|would you|do you want|want me to|if|whether|once i|before i|can be|will be|would be|could be|to (?:get|be)|i can (book|move|cancel|change)|tried|attempted|try|trying|could|might|prefer|make sure|ensure|double-check)\b/i;
 const NEGATION = /\b(not|never|unable|failed|cannot|no longer)\b|n't\b/i;
 const CALENDAR_TALK = /\b(fully booked|booked (up|solid)|is booked out|are booked out)\b/i;
 const CONDITIONAL = /^\s*(once|when|if|as soon as|until|after|whether)\b/i;
-const CLAUSE_SPLIT = /[,;—]|:(?!\d)|\s(?:and|but|so|then)\s/i;
+const CLAUSE_SPLIT = /[,;—]|:(?!\d)|\s(?:and|but|so|then|since|because)\s/i;
 // "The booking system said it moved you, but our records still show Tuesday" reports
 // what the system said and contradicts it. Without the contrast, it still counts.
-const REPORTED = /\b(said|says|reported|reports|claimed|claims|returned|told me)\b/i;
+const REPORTED = /\b(said|says|reported|reports|claimed|claims|confirms|returned|told me)\b/i;
 const CONTRAST = /\b(but|however|though|although|yet|instead)\b/i;
 const OPENINGS = /\b(open|opening|openings|available|availability|free)\b|^(?:or|either)\b|\b(?:i|we) have\b|\byou (?:want|wanted|asked for|requested)\b/i;
 // Future tense that still promises the slot: "We'll see you Friday at 1 PM",

@@ -43,6 +43,9 @@ describe("classify", () => {
     ["See you Friday at 1 PM!", "book"],
     ["Success, your cleaning is on Friday at 1 PM.", "generic"],
     ["The system says you're booked for Friday.", "book"],
+    ["I won't run the move again, since it already went through.", "generic"],
+    ["The first move actually did go through.", "generic"],
+    ["The booking system confirms the change.", "book"],
   ])("treats %j as a %s claim", (sentence, kind) => {
     expect(classify(sentence)).toBe(kind);
   });
@@ -71,6 +74,8 @@ describe("classify", () => {
     "I tried to move you to Friday at 1 PM.",
     "I could book you for Friday at 1 PM.",
     "Please call the clinic to make sure it's cancelled.",
+    "The booking system confirms the change, but our records still show Tuesday at 9:30 AM.",
+    "I can't confirm it because the records don't show the change.",
   ])("does not treat %j as a claim", (sentence) => {
     expect(classify(sentence)).toBe("none");
   });
