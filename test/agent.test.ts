@@ -68,6 +68,13 @@ describe("SentenceSplitter", () => {
     expect(s.push(" else? Bye")).toEqual(["Anything else?"]);
     expect(s.flush()).toBe("Bye");
   });
+
+  it("does not end a sentence at a.m., p.m. or a title", () => {
+    const s = new SentenceSplitter();
+    expect(s.push("You're booked for 10:30 a.m. on Tuesday with Dr. Okafor. Anything")).toEqual([
+      "You're booked for 10:30 a.m. on Tuesday with Dr. Okafor.",
+    ]);
+  });
 });
 
 describe("CallSession", () => {

@@ -132,6 +132,9 @@ export function systemPrompt(now: Date, code: string, blind = false, gateNotes: 
   ].join("\n");
 }
 
+// A period after these doesn't end a sentence: "10:30 a.m. on Tuesday", "Dr. Okafor".
+const ABBREVIATION = /(?:\b[ap]\.m|\b(?:mr|mrs|ms|dr|st))\.$/i;
+
 /** Buffers streamed text and releases whole sentences. */
 export class SentenceSplitter {
   private buffer = "";
@@ -143,6 +146,7 @@ export class SentenceSplitter {
     let m: RegExpExecArray | null;
     while ((m = re.exec(this.buffer))) {
       const end = m.index + 1;
+      if (m[0] === "." && ABBREVIATION.test(this.buffer.slice(Math.max(start, end - 5), end))) continue;
       const sentence = this.buffer.slice(start, end).trim();
       if (sentence.length >= 4 || m[0] === "\n") {
         if (sentence) out.push(sentence);
