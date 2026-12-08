@@ -467,6 +467,9 @@ describe("after a change fails its check", () => {
     const when = describeSlot(slot).replace(/, \w+ \d+ at/, " at");
     expect(gate.check("T1", `I booked your check-up for ${when}.`, [seen, booked, moved], 2).allow).toBe(false);
     expect(gate.check("T1", `Your check-up is scheduled for ${when}.`, [seen, booked, moved], 2).allow).toBe(false);
+    // The cleaning did move there; the check-up did not.
+    expect(gate.check("T1", `Your check-up is now ${when}.`, [seen, booked, moved], 2).allow).toBe(false);
+    expect(gate.check("T1", `Your cleaning is now ${when}.`, [seen, booked, moved], 2).allow).toBe(true);
   });
 
   it("does not take a part of the day alone as a restatement of a failed booking", () => {

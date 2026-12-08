@@ -147,6 +147,17 @@ export function mentionedDates(sentence: string): string[] {
 // "Friday morning" names a time; "have a great evening" and "Morning, Ana" do not.
 const PART_OF_DAY = /(?<!^\s*|\b(?:good|great|nice|lovely|wonderful|enjoy your|rest of your) )\b(morning|afternoon|evening)\b/gi;
 
+/** Visit types named in the text: "cleaning" or "check-up". */
+function visitsIn(text: string): string[] {
+  return [...text.matchAll(/\b(cleaning|check-?up)\b/gi)].map((m) => m[1]!.toLowerCase().startsWith("check") ? "check-up" : "cleaning");
+}
+
+/** "Your check-up is …" is not about a cleaning. A booking whose reason names no known type matches anything. */
+function visitMatches(sentence: string, b: Booking): boolean {
+  const kinds = visitsIn(b.reason);
+  return !kinds.length || visitsIn(sentence).every((v) => kinds.includes(v));
+}
+
 /** Names a time, weekday or date. A part of day alone ("this morning") does not. */
 function namesSlot(sentence: string): boolean {
   return mentionedTimes(sentence).length + mentionedWeekdays(sentence).length + mentionedDates(sentence).length > 0;
@@ -292,7 +303,7 @@ export class ClaimGate {
       const b = this.ledger.get(callId, id);
       if (b?.status !== "active") continue;
       if (named.length && !named.includes(b.patient.toLowerCase())) continue;
-      if (matchesWhen(sentence, b.slot)) return b;
+      if (matchesWhen(sentence, b.slot) && visitMatches(sentence, b)) return b;
     }
     return null;
   }
@@ -356,7 +367,7 @@ export class ClaimGate {
       const now = latest.bookingId ? this.ledger.get(callId, latest.bookingId) : null;
       if (kind !== "cancel" && kind !== "generic" && isStatus(sentence) && now?.status === "active" &&
           (kind === "book" || now.slot !== latest.previousSlot) &&
-          mentionedTimes(sentence).length && matchesWhen(sentence, now.slot)) {
+          mentionedTimes(sentence).length && matchesWhen(sentence, now.slot) && visitMatches(sentence, now)) {
         return { kind, allow: true, reason: `matches the records: ${now.id} is at ${describeSlot(now.slot)}`, spoken: sentence };
       }
       return { kind, allow: false, reason: "the latest change failed its check", spoken: this.correction(callId, latest) };
@@ -380,7 +391,7 @@ export class ClaimGate {
       scope = scope.filter((b) => receipts.some((r) => r.kind === "move" && r.bookingId === b.id &&
         r.previousSlot && this.verifier.stillTrue(callId, r) && matchesWhen(move[0], r.previousSlot)));
     }
-    scope = scope.filter((b) => matchesWhen(move ? move[1] : sentence, b.slot));
+    scope = scope.filter((b) => matchesWhen(move ? move[1] : sentence, b.slot) && visitMatches(sentence, b));
     if (!scope.length || named.some((name) => !scope.some((b) => b.patient.toLowerCase() === name))) {
       return { kind, allow: false, reason: "day or time does not match the records", spoken: MISMATCH_LINE };
     }
