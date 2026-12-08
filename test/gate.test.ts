@@ -204,7 +204,7 @@ describe("ClaimGate", () => {
     const slot = ledger.openings("T1", { day: "tuesday", after: "13:00" })[0]!;
     const r = verifier.checkBook("T1", 1, "Ana Lima", slot, api.book("T1", "Ana Lima", slot, "cleaning"));
     const time = describeSlot(slot).split(" at ")[1]!;
-    for (const said of [`You're booked for ${time} today.`, `Your cleaning is at ${time} today.`]) {
+    for (const said of [`You're booked for ${time} today.`, `See you ${time} today!`, `Your cleaning is at ${time} today.`]) {
       expect(gate.check("T1", said, [r], 1).allow, said).toBe(false);
     }
     expect(gate.check("T1", `You're booked for ${time} tomorrow.`, [r], 1).allow).toBe(true);
