@@ -38,6 +38,10 @@ const CLAUSE_SPLIT = /[,;—]|:(?!\d)|\s(?:and|but|so|then|since|because)\s|\s(?
 // what the system said and contradicts it. Without the contrast, it still counts.
 const REPORTED = /\b(said|says|reported|reports|claimed|claims|confirms|returned|told me)\b/i;
 const CONTRAST = /\b(but|however|though|although|yet|instead)\b/i;
+// A plain statement of where a booking is now: "Your cleaning is now at 1:30 PM",
+// "You're booked for Tuesday at 9 AM". Not "has been booked" or "a new cleaning".
+const STATUS = /\b(?:is|are|'s|'re)(?: still| now| currently)?(?: booked| scheduled| set)? (?:for|on|at)\b/i;
+const NOT_STATUS = /\b(?:has been|have been|had been|was|were|new|just)\b/i;
 // Says the requested change was made, not just where the booking is now.
 const ACTION = /\b(?:i|we)(?:'ve| have|'d| had)? (?:just |successfully |already )?(?:moved|rescheduled|switched|changed|updated|booked|scheduled|reserved|put|got)\b|\bas (?:you )?(?:requested|asked)\b|\bsuccessful(?:ly)?\b/i;
 const OPENINGS = /\b(open|opening|openings|available|availability|free)\b|^(?:or|either)\b|\b(?:i|we) have\b|\byou (?:want|wanted|asked for|requested)\b|\byou(?:'d| would) like\b|\bto confirm\b/i;
@@ -127,16 +131,27 @@ export function mentionedDates(sentence: string): string[] {
     `${String(MONTHS.indexOf(m[1]!.toLowerCase()) + 1).padStart(2, "0")}-${m[2]!.padStart(2, "0")}`);
 }
 
+// "Friday morning" names a time; "have a great evening" does not.
+const PART_OF_DAY = /(?<!\b(?:good|great|nice|lovely|wonderful|enjoy your|rest of your) )\b(morning|afternoon|evening)\b/gi;
+
 function mentionsWhen(sentence: string): boolean {
-  return mentionedTimes(sentence).length + mentionedWeekdays(sentence).length + mentionedDates(sentence).length > 0;
+  return mentionedTimes(sentence).length + mentionedWeekdays(sentence).length + mentionedDates(sentence).length > 0 ||
+    sentence.search(PART_OF_DAY) >= 0;
 }
 
 function matchesWhen(sentence: string, slot: string): boolean {
   const p = parseSlot(slot);
   if (!p) return false;
+  const part = p.minutes < 12 * 60 ? "morning" : p.minutes < 17 * 60 ? "afternoon" : "evening";
   return mentionedTimes(sentence).every((time) => time === p.minutes) &&
+    [...sentence.matchAll(PART_OF_DAY)].every((m) => m[1]!.toLowerCase() === part) &&
     mentionedWeekdays(sentence).every((day) => day === weekdayOf(p.date).toLowerCase()) &&
     mentionedDates(sentence).every((date) => date === p.date.slice(5));
+}
+
+function isStatus(sentence: string): boolean {
+  const text = sentence.replace(/[‘’]/g, "'");
+  return STATUS.test(text) && !NOT_STATUS.test(text) && !ACTION.test(text);
 }
 
 /** "I've moved your 10 AM cleaning to Friday at 2 PM": the old and new slot, with or without "from". */
@@ -296,9 +311,12 @@ export class ClaimGate {
     const named = mentionedPatients(sentence, [...known]).map((n) => n.toLowerCase());
     // A change that failed this turn speaks against any claim of the same kind, and against
     // a booking claim too: "Confirmed!" right after a failed move is about the move.
+    // A claim with no time ("Confirmed!", "Yes, it's moved") answers about the latest
+    // change, which may have been made in the turn before.
+    const earliest = mentionsWhen(sentence) ? turn : turn - 1;
     const latest = receipts.findLast((r) => {
-      if (r.turn !== turn || r.kind === "lookup") return false;
-      if (kind !== "generic" && r.kind !== kind && !(kind === "book" && r.verdict === "failed")) return false;
+      if (r.kind === "lookup" || r.turn < earliest) return false;
+      if (kind !== "generic" && r.kind !== kind && !(kind === "book" && (r.kind === "move" || r.verdict === "failed"))) return false;
       const patient = r.patient ?? r.observed.find((b) => b.id === r.bookingId)?.patient;
       return !named.length || (patient && named.includes(patient.toLowerCase()));
     });
@@ -308,7 +326,7 @@ export class ClaimGate {
       // A dropped move left it where it was, so "I've moved it to <old slot>" is still false,
       // though "Your appointment is still on <old slot>" is true.
       const now = latest.bookingId ? this.ledger.get(callId, latest.bookingId) : null;
-      if (kind !== "cancel" && kind !== "generic" && !ACTION.test(sentence) && now?.status === "active" &&
+      if (kind !== "cancel" && kind !== "generic" && isStatus(sentence) && now?.status === "active" &&
           (kind === "book" || now.slot !== latest.previousSlot) &&
           mentionedTimes(sentence).length && matchesWhen(sentence, now.slot)) {
         return { kind, allow: true, reason: `matches the records: ${now.id} is at ${describeSlot(now.slot)}`, spoken: sentence };
@@ -318,7 +336,7 @@ export class ClaimGate {
     // "Your appointment is on Friday at 1:30 PM" states where a booking from this call is
     // now. When the records show exactly that, it is true, even if a change failed to
     // put it there: the caller needs to hear it.
-    const shown = kind === "book" && !ACTION.test(sentence) && mentionedTimes(sentence).length
+    const shown = kind === "book" && isStatus(sentence) && mentionedTimes(sentence).length
       ? this.recordsShow(callId, sentence, receipts, named) : null;
     if (shown) return { kind, allow: true, reason: `matches the records: ${shown.id} is at ${describeSlot(shown.slot)}`, spoken: sentence };
     const backing = this.backing(callId, kind, receipts, turn, sentence);

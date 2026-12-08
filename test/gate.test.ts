@@ -187,6 +187,16 @@ describe("ClaimGate", () => {
     expect(gate.check("T1", "You're all set.", [r], 3).allow).toBe(false);
   });
 
+  it("checks morning, afternoon and evening against the booked time", () => {
+    const { api, verifier, gate, ledger } = world();
+    const slot = ledger.openings("T1", { day: "friday", after: "13:00" })[0]!;
+    const r = verifier.checkBook("T1", 1, "Ana Lima", slot, api.book("T1", "Ana Lima", slot, "cleaning"));
+    expect(gate.check("T1", "You're booked for Friday afternoon.", [r], 1).allow).toBe(true);
+    expect(gate.check("T1", "You're booked for Friday morning.", [r], 1).allow).toBe(false);
+    expect(gate.check("T1", "You're booked for Friday evening.", [r], 1).allow).toBe(false);
+    expect(gate.check("T1", "You're booked for Friday, have a great evening!", [r], 1).allow).toBe(true);
+  });
+
   it("checks a calendar date as well as the weekday and time", () => {
     const { api, verifier, gate, ledger } = world();
     const slot = ledger.openings("T1", { day: "tuesday", after: "10:00" })[0]!;
@@ -382,6 +392,35 @@ describe("after a change fails its check", () => {
     expect(gate.check("T1", `Your appointment is still on ${old}.`, [seen, moved], 2).allow).toBe(true);
     const target = describeSlot(slot).replace(/, \w+ \d+ at/, " at");
     expect(gate.check("T1", `Just to confirm, you'd like to move your cleaning to ${target}.`, [seen, moved], 2).allow).toBe(true);
+  });
+
+  it("weighs a timeless confirmation in the next turn against the change that failed", () => {
+    const { sql, api, verifier, ledger, gate } = world();
+    const seen = verifier.lookup("T1", 1, "Sam Rivera");
+    sql.run(`UPDATE calls SET chaos = 1 WHERE id = 'T1'`); // next fault: dropped
+    const slot = ledger.openings("T1", { day: "friday" })[0]!;
+    const moved = verifier.checkMove("T1", 2, "B-1001", slot, api.move("T1", "B-1001", slot), seen.observed[0]!.slot);
+    for (const said of ["Confirmed!", "You're all set.", "Your appointment is confirmed."]) {
+      expect(gate.check("T1", said, [seen, moved], 3).allow, said).toBe(false);
+    }
+    // A retry that worked speaks for itself.
+    sql.run(`UPDATE calls SET chaos = 0 WHERE id = 'T1'`);
+    const again = verifier.checkMove("T1", 3, "B-1001", slot, api.move("T1", "B-1001", slot), seen.observed[0]!.slot);
+    expect(again.verdict).toBe("verified");
+    expect(gate.check("T1", "Confirmed!", [seen, moved, again], 3).allow).toBe(true);
+  });
+
+  it("takes only a plain statement of where it is now as matching the records", () => {
+    const { gate, receipts, landed } = wrongSlotMove();
+    for (const said of [
+      `A new cleaning has been booked for ${landed}.`,
+      `Your cleaning has been booked for ${landed}.`,
+      `I just booked you for ${landed}.`,
+    ]) {
+      expect(gate.check("T1", said, receipts, 2).allow, said).toBe(false);
+    }
+    expect(gate.check("T1", `You're booked for ${landed}.`, receipts, 2).allow).toBe(true);
+    expect(gate.check("T1", `You’re booked for ${landed}.`, receipts, 2).allow).toBe(true);
   });
 
   it("says what the records show in place of a false move confirmation after a dropped move", () => {
