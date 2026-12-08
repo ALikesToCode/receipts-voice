@@ -369,6 +369,21 @@ describe("after a change fails its check", () => {
     }
   });
 
+  it("does not let an older booking back a timeless confirmation right after a failed move", () => {
+    const { sql, api, verifier, ledger, gate } = world();
+    const seen = verifier.lookup("T1", 1, "Sam Rivera");
+    sql.run(`UPDATE calls SET chaos = 1 WHERE id = 'T1'`); // next fault: dropped
+    const slot = ledger.openings("T1", { day: "friday" })[0]!;
+    const moved = verifier.checkMove("T1", 2, "B-1001", slot, api.move("T1", "B-1001", slot), seen.observed[0]!.slot);
+    for (const said of ["Confirmed!", "Your appointment is confirmed."]) {
+      expect(gate.check("T1", said, [seen, moved], 2).allow, said).toBe(false);
+    }
+    const old = describeSlot(seen.observed[0]!.slot).replace(/, \w+ \d+ at/, " at");
+    expect(gate.check("T1", `Your appointment is still on ${old}.`, [seen, moved], 2).allow).toBe(true);
+    const target = describeSlot(slot).replace(/, \w+ \d+ at/, " at");
+    expect(gate.check("T1", `Just to confirm, you'd like to move your cleaning to ${target}.`, [seen, moved], 2).allow).toBe(true);
+  });
+
   it("says what the records show in place of a false move confirmation after a dropped move", () => {
     const { sql, api, verifier, ledger, gate } = world();
     const seen = verifier.lookup("T1", 1, "Sam Rivera");

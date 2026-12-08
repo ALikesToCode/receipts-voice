@@ -40,7 +40,7 @@ const REPORTED = /\b(said|says|reported|reports|claimed|claims|confirms|returned
 const CONTRAST = /\b(but|however|though|although|yet|instead)\b/i;
 // Says the requested change was made, not just where the booking is now.
 const ACTION = /\b(?:i|we)(?:'ve| have|'d| had)? (?:just |successfully |already )?(?:moved|rescheduled|switched|changed|updated|booked|scheduled|reserved|put|got)\b|\bas (?:you )?(?:requested|asked)\b|\bsuccessful(?:ly)?\b/i;
-const OPENINGS = /\b(open|opening|openings|available|availability|free)\b|^(?:or|either)\b|\b(?:i|we) have\b|\byou (?:want|wanted|asked for|requested)\b/i;
+const OPENINGS = /\b(open|opening|openings|available|availability|free)\b|^(?:or|either)\b|\b(?:i|we) have\b|\byou (?:want|wanted|asked for|requested)\b|\byou(?:'d| would) like\b|\bto confirm\b/i;
 // Future tense that still promises the slot: "We'll see you Friday at 1 PM",
 // "Your appointment will be on Friday at 1 PM".
 const PROMISED = /\b(?:(?:i'?ll|we'?ll|i will|we will) )?see you\b|\b(?:will|'ll) be (?:on|at|for|in)\b/gi;
@@ -294,17 +294,22 @@ export class ClaimGate {
     const known = new Set(this.ledger.patients(callId));
     for (const r of receipts) if (r.patient) known.add(r.patient);
     const named = mentionedPatients(sentence, [...known]).map((n) => n.toLowerCase());
+    // A change that failed this turn speaks against any claim of the same kind, and against
+    // a booking claim too: "Confirmed!" right after a failed move is about the move.
     const latest = receipts.findLast((r) => {
-      if (r.turn !== turn || r.kind === "lookup" || (kind !== "generic" && r.kind !== kind)) return false;
+      if (r.turn !== turn || r.kind === "lookup") return false;
+      if (kind !== "generic" && r.kind !== kind && !(kind === "book" && r.verdict === "failed")) return false;
       const patient = r.patient ?? r.observed.find((b) => b.id === r.bookingId)?.patient;
       return !named.length || (patient && named.includes(patient.toLowerCase()));
     });
     if (latest?.verdict === "failed") {
       // "Your cleaning is now at 1:30 PM" is true when the change landed in the wrong
       // slot and the records show 1:30. The caller needs to hear that.
-      // A dropped move left it where it was, so "I've moved it to <old slot>" is still false.
+      // A dropped move left it where it was, so "I've moved it to <old slot>" is still false,
+      // though "Your appointment is still on <old slot>" is true.
       const now = latest.bookingId ? this.ledger.get(callId, latest.bookingId) : null;
-      if (kind !== "cancel" && kind !== "generic" && !ACTION.test(sentence) && now?.status === "active" && now.slot !== latest.previousSlot &&
+      if (kind !== "cancel" && kind !== "generic" && !ACTION.test(sentence) && now?.status === "active" &&
+          (kind === "book" || now.slot !== latest.previousSlot) &&
           mentionedTimes(sentence).length && matchesWhen(sentence, now.slot)) {
         return { kind, allow: true, reason: `matches the records: ${now.id} is at ${describeSlot(now.slot)}`, spoken: sentence };
       }
