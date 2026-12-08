@@ -43,8 +43,11 @@ const TODAY_AS_DATE =
 // "I booked your check-up" is about a booking; "Confirmed!" may be about a move.
 const NAMES_BOOKING = /\b(?:book(?:ed|ing)?|schedul(?:e|ed)|reserv(?:e|ed))\b/i;
 // A plain statement of where a booking is now: "Your cleaning is now at 1:30 PM",
-// "You're booked for Tuesday at 9 AM". Not "has been booked" or "a new cleaning".
-const STATUS = /\b(?:is|are|'s|'re)(?: still| now| currently)?(?: booked| scheduled| set)? (?:for|on|at)\b/i;
+// "You're booked for Tuesday at 9 AM", "See you Friday at 1:30". Not "has been booked"
+// or "a new cleaning".
+const STATUS = new RegExp(
+  "\\b(?:is|are|'s|'re)(?: still| now| currently)?(?: booked| scheduled| set)? (?:for|on|at)\\b" +
+  `|\\b(?:is|are|'s|'re) (?:still|now) ${DAY_WORD}|\\bsee you (?:on |at )?${DAY_WORD}`, "i");
 const NOT_STATUS = /\b(?:has been|have been|had been|was|were|new|just)\b/i;
 // Says the requested change was made, not just where the booking is now.
 const ACTION = /\b(?:i|we)(?:'ve| have|'d| had)? (?:just |successfully |already )?(?:moved|rescheduled|switched|changed|updated|booked|scheduled|reserved|put|got)\b|\bas (?:you )?(?:requested|asked)\b|\bsuccessful(?:ly)?\b/i;

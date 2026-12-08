@@ -437,6 +437,8 @@ describe("after a change fails its check", () => {
     }
     expect(gate.check("T1", `You're booked for ${landed}.`, receipts, 2).allow).toBe(true);
     expect(gate.check("T1", `You’re booked for ${landed}.`, receipts, 2).allow).toBe(true);
+    expect(gate.check("T1", `Your cleaning is now ${landed}.`, receipts, 2).allow).toBe(true);
+    expect(gate.check("T1", `See you ${landed}, Sam.`, receipts, 2).allow).toBe(true);
   });
 
   it("does not let a move that worked back a booking that failed in the same turn", () => {
