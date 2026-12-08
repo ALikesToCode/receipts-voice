@@ -20,13 +20,13 @@ const CANCEL_STATE = /\b(?:you(?:'re| are)|(?:appointment|booking|visit|cleaning
 const CANCEL_SCHEDULE = /\b(?:you(?:'re| are)|(?:appointment|visit|cleaning) is) no longer (?:booked|scheduled)\b/i;
 const OPERATION_RESULT = /\b(cancellation|reschedule|time change|booking) (?:has (?:been )?|is |was )?(?:confirmed|complete|completed|gone through|went through)\b/i;
 const SLOT_FRAGMENT = /^(?:(?:at|on|for)\s|\d|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)\b)/i;
-const DAY_WORD = "(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|\\d)";
+const DAY_WORD = "(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|january|february|march|april|may|june|july|august|september|october|november|december|\\d)";
 const VISIT = "(?:appointment|booking|cleaning|check-?up|visit)";
 const PATTERNS: Array<[Completion, RegExp]> = [
   ["cancel", new RegExp(`\\b(cancel+ed|removed (your|the) ${VISIT}|(?:took|taken) (you|it) off (the|our) (calendar|schedule)|was able to cancel|managed to cancel)\\b`, "i")],
-  ["move", new RegExp(`\\b(moved|rescheduled|switched (it|you|your ${VISIT})|changed (it|you|your ${VISIT})|changed to|updated (it|you|your ${VISIT})|move (?:is confirmed|went through)|${VISIT} is now (?:at |on |set for |for )?${DAY_WORD}|new (?:${VISIT} )?(?:time|slot) is|(?:was able|managed) to (?:move|reschedule|change|switch))`, "i")],
+  ["move", new RegExp(`\\b(moved|rescheduled|switched (it|you|your ${VISIT})|changed (it|you|(?:your|the) ${VISIT})|changed to|updated (it|you|(?:your|the) ${VISIT})|move (?:is confirmed|went through)|${VISIT} is now (?:at |on |set for |for )?${DAY_WORD}|new (?:${VISIT} )?(?:time|slot) is|(?:was able|managed) to (?:move|reschedule|change|switch))`, "i")],
   ["book", new RegExp(`\\b(booked|scheduled|reserved|confirmed|locked (you )?in|got you (down|in|on|for)|have you (down|on|for)|put you down|added you|(is|are|you'?re|you are) (all )?set for|(you'?re|you are) down for|(?:is|are|you're) on (?:the|our) (books|calendar|schedule)|(?:you're|you are) (?:in|on) for ${DAY_WORD}|${VISIT} is (?:still )?(?:at|on|for) ${DAY_WORD}|see you (?:on )?${DAY_WORD}|pencil(?:l)?ed you in|(?:was able|managed) to book)`, "i")],
-  ["generic", /\b(all set|all done|you'?re set|you are set|taken care of|good to go|that'?s done|it'?s done|(?:that|it) went through|success(?:ful(?:ly)?)?)\b|\bdone[.!]?\s*$/i],
+  ["generic", /\b(all set|all done|you'?re set|you are set|taken care of|good to go|that'?s done|it'?s done|(?:that|it) went through|success(?:ful(?:ly)?)?|(?:that'?s|it'?s|all) sorted|(?:everything|it|that)(?:'s| is| has been) updated)\b|\bdone[.!]?\s*$/i],
 ];
 
 const FUTURE = /\b(i'?ll|i will|we'?ll|we will|going to|let me|shall i|should i|would you|do you want|want me to|if|whether|once i|before i|can be|will be|would be|could be|to (?:get|be)|i can (book|move|cancel|change)|tried|attempted|try|trying|could|might|prefer|make sure|ensure|double-check)\b/i;
@@ -39,6 +39,9 @@ const CLAUSE_SPLIT = /[,;—]|:(?!\d)|\s(?:and|but|so|then)\s/i;
 const REPORTED = /\b(said|says|reported|reports|claimed|claims|returned|told me)\b/i;
 const CONTRAST = /\b(but|however|though|although|yet|instead)\b/i;
 const OPENINGS = /\b(open|opening|openings|available|availability|free)\b/i;
+// Future tense that still promises the slot: "We'll see you Friday at 1 PM",
+// "Your appointment will be on Friday at 1 PM".
+const PROMISED = /\b(?:(?:i'?ll|we'?ll|i will|we will) )?see you\b|\b(?:will|'ll) be (?:on|at|for|in)\b/gi;
 
 function classifyClause(c: string, contrast = false): ClaimKind {
   if (!c || c.endsWith("?") || FUTURE.test(c) || CONDITIONAL.test(c) || CALENDAR_TALK.test(c)) return "none";
@@ -57,8 +60,11 @@ function classifyClause(c: string, contrast = false): ClaimKind {
 
 // Keep vocatives and trailing slot details with their assertion. A question or
 // offer in a neighbouring clause supplies no evidence about the assertion.
+// "Friday, December 11" is one slot, not two clauses.
+const WEEKDAY_COMMA = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday),\s+(?=(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d)/gi;
+
 function clauses(sentence: string): string[] {
-  return sentence.replace(/[‘’]/g, "'").split(CLAUSE_SPLIT).map((p) => (p ?? "").trim());
+  return sentence.replace(/[‘’]/g, "'").replace(WEEKDAY_COMMA, "$1 ").split(CLAUSE_SPLIT).map((p) => (p ?? "").trim());
 }
 
 function claims(sentence: string) {
@@ -228,7 +234,7 @@ export class ClaimGate {
     if (landed === last.requestedSlot) return null;
     const contrast = CONTRAST.test(sentence);
     const restates = (text: string) =>
-      !text.endsWith("?") && !FUTURE.test(text) && !CONDITIONAL.test(text) && !NEGATION.test(text) &&
+      !text.endsWith("?") && !FUTURE.test(text.replace(PROMISED, " ")) && !CONDITIONAL.test(text) && !NEGATION.test(text) &&
       !OPENINGS.test(text) && !CALENDAR_TALK.test(text) && !(contrast && REPORTED.test(text)) &&
       mentionsWhen(text) && matchesWhen(text, last.requestedSlot!) && !(landed && matchesWhen(text, landed));
     return segments(sentence.replace(/[‘’]/g, "'")).some(restates) ? last : null;
@@ -267,8 +273,9 @@ export class ClaimGate {
     if (latest?.verdict === "failed") {
       // "Your cleaning is now at 1:30 PM" is true when the change landed in the wrong
       // slot and the records show 1:30. The caller needs to hear that.
+      // A dropped move left it where it was, so "I've moved it to <old slot>" is still false.
       const now = latest.bookingId ? this.ledger.get(callId, latest.bookingId) : null;
-      if (kind !== "cancel" && kind !== "generic" && now?.status === "active" &&
+      if (kind !== "cancel" && kind !== "generic" && now?.status === "active" && now.slot !== latest.previousSlot &&
           mentionedTimes(sentence).length && matchesWhen(sentence, now.slot)) {
         return { kind, allow: true, reason: `matches the records: ${now.id} is at ${describeSlot(now.slot)}`, spoken: sentence };
       }

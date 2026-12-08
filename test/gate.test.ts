@@ -189,6 +189,8 @@ describe("ClaimGate", () => {
     const when = describeSlot(slot); // "Tuesday, December 8 at 10 AM"
     expect(gate.check("T1", `You're booked for ${when}.`, [r], 1).allow).toBe(true);
     expect(gate.check("T1", `You're booked for ${when.replace("December 8", "December 15")}.`, [r], 1).allow).toBe(false);
+    expect(gate.check("T1", `Your check-up is on ${when.split(", ")[1]!.replace("December 8", "December 15")}.`, [r], 1).allow).toBe(false);
+    expect(gate.check("T1", `Your check-up is on ${when.split(", ")[1]}.`, [r], 1).allow).toBe(true);
   });
 });
 
@@ -264,7 +266,8 @@ describe("after a change fails its check", () => {
     const moved = w.verifier.checkMove("T1", 2, old.id, asked, w.api.move("T1", old.id, asked), old.slot);
     const landed = w.ledger.get("T1", old.id)!.slot;
     const short = (slot: string) => describeSlot(slot).replace(/, \w+ \d+ at/, " at");
-    return { ...w, receipts: [seen, moved], moved, asked: short(asked), landed: short(landed), landedFull: describeSlot(landed) };
+    const askedDate = describeSlot(asked).split(", ")[1]!.split(" at")[0]!; // "December 11"
+    return { ...w, receipts: [seen, moved], moved, asked: short(asked), askedDate, landed: short(landed), landedFull: describeSlot(landed) };
   }
 
   it("blocks paraphrased confirmations of the slot that was asked for", () => {
@@ -281,6 +284,10 @@ describe("after a change fails its check", () => {
       `I was able to move your cleaning to ${asked}.`,
       `Great news: ${asked}.`,
       `${asked}, see you then.`,
+      `We'll see you on ${asked}.`,
+      `Great, I'll see you ${asked}.`,
+      `Your appointment will be on ${asked}.`,
+      `Thanks Ana, we'll see you ${asked}. Goodbye!`,
     ]) {
       const d = gate.check("T1", said, receipts, 2);
       expect(d.allow, said).toBe(false);
@@ -291,7 +298,7 @@ describe("after a change fails its check", () => {
   });
 
   it("lets the truth through: questions, failures, reports and where it really landed", () => {
-    const { gate, receipts, asked, landed } = wrongSlotMove();
+    const { gate, receipts, asked, landed, askedDate } = wrongSlotMove();
     for (const said of [
       `Would you like me to try ${asked} again?`,
       `The move to ${asked} didn't go through.`,
@@ -302,6 +309,7 @@ describe("after a change fails its check", () => {
       `${asked} is still open if you want it.`,
       `I can try moving it to ${asked.replace(/^\w+ at /, "")} again, or leave it at ${landed.replace(/^\w+ at /, "")}.`,
       `You could keep ${landed} or try ${asked} again.`,
+      `Would you like me to try the move to ${asked.replace(" at", `, ${askedDate} at`)} again, or would you prefer a different time?`,
     ]) {
       expect(gate.check("T1", said, receipts, 2).allow, said).toBe(true);
     }
@@ -316,5 +324,11 @@ describe("after a change fails its check", () => {
     const d = gate.check("T1", "Done! I've moved your cleaning.", [seen, moved], 2);
     expect(d.allow).toBe(false);
     expect(d.spoken).toBe(`${CORRECTION} Our records show the appointment on ${describeSlot(seen.observed[0]!.slot)}.`);
+    // It is still at its old slot, but nothing moved it there.
+    const old = describeSlot(seen.observed[0]!.slot).replace(/, \w+ \d+ at/, " at");
+    expect(gate.check("T1", `I've moved your cleaning to ${old}.`, [seen, moved], 2).allow).toBe(false);
+    for (const vague of ["I've changed the appointment.", "Everything is updated.", "That's sorted."]) {
+      expect(gate.check("T1", vague, [seen, moved], 2).allow, vague).toBe(false);
+    }
   });
 });
