@@ -416,7 +416,7 @@ describe("after a change fails its check", () => {
     expect(gate.check("T1", `Just to confirm, you'd like to move your cleaning to ${target}.`, [seen, moved], 2).allow).toBe(true);
   });
 
-  it("weighs a timeless confirmation in the next turn against the change that failed", () => {
+  it("weighs a timeless confirmation in a later turn against the change that failed", () => {
     const { sql, api, verifier, ledger, gate } = world();
     const seen = verifier.lookup("T1", 1, "Sam Rivera");
     sql.run(`UPDATE calls SET chaos = 1 WHERE id = 'T1'`); // next fault: dropped
@@ -424,7 +424,10 @@ describe("after a change fails its check", () => {
     const moved = verifier.checkMove("T1", 2, "B-1001", slot, api.move("T1", "B-1001", slot), seen.observed[0]!.slot);
     for (const said of ["Confirmed!", "You're all set.", "Your appointment is confirmed."]) {
       expect(gate.check("T1", said, [seen, moved], 3).allow, said).toBe(false);
+      // After a turn with no tools, such as reading the receipt code.
+      expect(gate.check("T1", said, [seen, moved], 4).allow, said).toBe(false);
     }
+    expect(gate.check("T1", "Yes, your appointment is confirmed this morning.", [seen, moved], 3).allow).toBe(false);
     // A retry that worked speaks for itself.
     sql.run(`UPDATE calls SET chaos = 0 WHERE id = 'T1'`);
     const again = verifier.checkMove("T1", 3, "B-1001", slot, api.move("T1", "B-1001", slot), seen.observed[0]!.slot);

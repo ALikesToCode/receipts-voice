@@ -225,7 +225,7 @@ export class ClaimGate {
     const out = new Map<string, Booking>();
     const latestChange = receipts.findLast((r) => r.kind !== "lookup");
     // "I've moved it" with no time means the latest move, not any earlier one.
-    const latestOfKind = (kind === "move" || kind === "cancel") && !mentionsWhen(sentence)
+    const latestOfKind = (kind === "move" || kind === "cancel") && !namesSlot(sentence)
       ? receipts.findLast((r) => r.kind === kind) : null;
     for (const r of receipts) {
       if (r.verdict !== "verified") continue;
@@ -333,11 +333,11 @@ export class ClaimGate {
     // A change that failed this turn speaks against any claim of the same kind, and against
     // a booking claim too: "Confirmed!" right after a failed move is about the move.
     // A move that worked answers "Confirmed!", but not "I booked your check-up".
-    // A claim with no time ("Confirmed!", "Yes, it's moved") answers about the latest
-    // change, which may have been made in the turn before.
-    const earliest = mentionsWhen(sentence) ? turn : turn - 1;
+    // A claim that names no time, day or date ("Confirmed!", "Yes, it's moved this
+    // morning") answers about the latest change, whichever turn it was made in.
+    const timeless = !namesSlot(sentence);
     const latest = receipts.findLast((r) => {
-      if (r.kind === "lookup" || r.turn < earliest) return false;
+      if (r.kind === "lookup" || (!timeless && r.turn !== turn)) return false;
       if (kind !== "generic" && r.kind !== kind && !(kind === "book" && (r.verdict === "failed" || (r.kind === "move" && !NAMES_BOOKING.test(sentence))))) return false;
       const patient = r.patient ?? r.observed.find((b) => b.id === r.bookingId)?.patient;
       return !named.length || (patient && named.includes(patient.toLowerCase()));
