@@ -2,6 +2,12 @@
 
 Submission closes Monday, January 25, 2027 at 5:00 PM Pacific, which is **Tuesday, January 26 at 6:30 AM IST**. Keep the judge number, model and Worker available through February 16 at 5:00 PM Pacific. The promo request has already been sent. These steps begin when the credit arrives. [Official rules](https://twilio.devpost.com/rules)
 
+## Status on December 8, 2026
+
+- Done: the public repository (https://github.com/ALikesToCode/receipts-voice), the Worker deploy (https://receipts-voice.cserules.workers.dev) and its `LLM_API_KEY` secret. `/health` returns `ok` and an unsigned `/voice` returns 403.
+- Blocked: Twilio suspended the account on December 7 pending a reply to Onboarding & Compliance about the use case. Steps 1 and 3 (the number, `TWILIO_AUTH_TOKEN`, the webhook and `PUBLIC_PHONE`) wait for reactivation.
+- Still to do after that: step 4 (the live call and the recording) and step 5 (Devpost).
+
 ## 1. Fund the Twilio project and connect a number
 
 1. Sign in to the Twilio account for this entry. Complete the identity check from the organizer’s email if prompted. In a trial account, enter the promo during upgrade. In an upgraded account, open **Billing → Add Funds → Promo Code**. Redeem the code and verify the $25 credit in the intended account before buying anything. [Hackathon promo terms](https://twilio.devpost.com/rules)
@@ -78,6 +84,7 @@ Under **Phone Numbers → Manage → Active numbers**, select the purchased numb
 
 - Dial from an ordinary phone. Check the greeting and public-transcript notice. Ask for a Tuesday booking using Ana Lima. Confirm the offered slot and check it against a verified receipt.
 - Press **9** and ask for one move to Friday afternoon. Check that the receipt shows success from the booking system and a failed independent check. Leave Chaos on, press **8** and ask to try the move again. Find the blocked confirmation and compare the replacement with the phone audio. If Juno retries, inspect the individual attempts.
+- Listen on the handset: the voice suits a clinic receptionist, the four receipt-code letters are clear, times are read naturally, and talking over Juno stops her within a second. Time from your last word to Juno's first audio on two turns and put both numbers in the Devpost write-up. If the voice doesn't fit, change `voice` in `src/twilio.ts` to another Conversation Relay voice and call again.
 - Ask for the four-character code, hang up and open that code from **Recent calls**. Check the call is marked ended. The judge page and transcript must open signed out on a phone. A failed live check needs another verified call after the issue is fixed.
 - Record a fresh take using the [demo video script](DEMO_VIDEO_SCRIPT.md). Watch the exported cut with sound. Upload it to YouTube as **Public**, confirm its duration is below 3:00 and play it signed out.
 
