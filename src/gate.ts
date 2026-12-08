@@ -29,7 +29,7 @@ const PATTERNS: Array<[Completion, RegExp]> = [
   ["generic", /\b(all set|all done|you'?re set|you are set|taken care of|good to go|that'?s done|it'?s done|(?:that|it) went through|success(?:ful(?:ly)?)?)\b|\bdone[.!]?\s*$/i],
 ];
 
-const FUTURE = /\b(i'?ll|i will|we'?ll|we will|going to|let me|shall i|should i|would you|do you want|want me to|if|whether|once i|before i|can be|will be|would be|could be|to (?:get|be)|i can (book|move|cancel|change)|tried|attempted)\b/i;
+const FUTURE = /\b(i'?ll|i will|we'?ll|we will|going to|let me|shall i|should i|would you|do you want|want me to|if|whether|once i|before i|can be|will be|would be|could be|to (?:get|be)|i can (book|move|cancel|change)|tried|attempted|try|trying|could|might|prefer)\b/i;
 const NEGATION = /\b(not|never|unable|failed|cannot|no longer)\b|n't\b/i;
 const CALENDAR_TALK = /\b(fully booked|booked (up|solid)|is booked out|are booked out)\b/i;
 const CONDITIONAL = /^\s*(once|when|if|as soon as|until|after|whether)\b/i;

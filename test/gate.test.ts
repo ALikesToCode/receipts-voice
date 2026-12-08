@@ -69,6 +69,7 @@ describe("classify", () => {
     "The booking system said it moved your cleaning, but our records still show Tuesday at 9:30 AM.",
     "The system reported the move went through, however the records disagree.",
     "I tried to move you to Friday at 1 PM.",
+    "I could book you for Friday at 1 PM.",
   ])("does not treat %j as a claim", (sentence) => {
     expect(classify(sentence)).toBe("none");
   });
@@ -298,6 +299,8 @@ describe("after a change fails its check", () => {
       `Your cleaning is now at ${landed.replace(/^\w+ at /, "")}.`,
       `Our records show ${landed}, not ${asked.replace(/^\w+ at /, "")}.`,
       `${asked} is still open if you want it.`,
+      `I can try moving it to ${asked.replace(/^\w+ at /, "")} again, or leave it at ${landed.replace(/^\w+ at /, "")}.`,
+      `You could keep ${landed} or try ${asked} again.`,
     ]) {
       expect(gate.check("T1", said, receipts, 2).allow, said).toBe(true);
     }
