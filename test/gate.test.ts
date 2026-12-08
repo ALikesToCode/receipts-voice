@@ -70,6 +70,7 @@ describe("classify", () => {
     "The system reported the move went through, however the records disagree.",
     "I tried to move you to Friday at 1 PM.",
     "I could book you for Friday at 1 PM.",
+    "Please call the clinic to make sure it's cancelled.",
   ])("does not treat %j as a claim", (sentence) => {
     expect(classify(sentence)).toBe("none");
   });
