@@ -3,7 +3,7 @@
 //   say "ok" when the write did not happen. In chaos mode it fails on purpose.
 // - Ledger is a read-only view of the records. The checker uses only this side
 //   and never trusts what BookingApi returned.
-import { allSlots, describeSlot, isValidSlot, parseSlot, resolveDay, slotId, SLOT_MINUTES } from "./clock";
+import { allSlots, clinicNow, describeSlot, isValidSlot, parseSlot, resolveDay, slotId, SLOT_MINUTES } from "./clock";
 import { nextSeq, type Sql } from "./db";
 
 export interface Booking {
@@ -60,6 +60,11 @@ export function seedCall(sql: Sql, callId: string, now: Date): void {
 
 export class Ledger {
   constructor(private sql: Sql, private now: () => Date) {}
+
+  /** Today's date at the clinic, YYYY-MM-DD. */
+  today(): string {
+    return clinicNow(this.now()).date;
+  }
 
   get(callId: string, bookingId: string): Booking | null {
     return (

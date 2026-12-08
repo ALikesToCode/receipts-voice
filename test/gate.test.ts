@@ -218,6 +218,21 @@ describe("claims within one reply", () => {
     expect(allowed("Ana is booked for Friday, December 11 at 4 PM.")).toBe(false);
   });
 
+  it("checks tomorrow and today as the clinic's real dates", () => {
+    const { api, verifier, gate, ledger } = world(); // Monday, December 7
+    const friday = ledger.openings("T1", { day: "friday", after: "13:00" })[0]!;
+    const r1 = verifier.checkBook("T1", 1, "Ana Lima", friday, api.book("T1", "Ana Lima", friday, "cleaning"));
+    expect(gate.check("T1", "You're booked for tomorrow at 1 PM.", [r1], 1).allow).toBe(false);
+    const tuesday = ledger.openings("T1", { day: "tuesday", after: "13:00" })[0]!;
+    const r2 = verifier.checkBook("T1", 1, "Ana Lima", tuesday, api.book("T1", "Ana Lima", tuesday, "cleaning"));
+    const time = describeSlot(tuesday).split(" at ")[1]!;
+    const said = `You're booked for tomorrow at ${time}.`;
+    const d = gate.check("T1", said, [r1, r2], 1);
+    expect(d.allow).toBe(true);
+    expect(d.spoken).toBe(said);
+    expect(gate.check("T1", `You're booked for today at ${time}.`, [r1, r2], 1).allow).toBe(false);
+  });
+
   it("reads both ends of a move without the word from", () => {
     const { api, verifier, ledger, gate } = world();
     const seen = verifier.lookup("T1", 1, "Sam Rivera");
@@ -320,6 +335,17 @@ describe("after a change fails its check", () => {
       `So you want ${asked}.`,
     ]) {
       expect(gate.check("T1", said, receipts, 2).allow, said).toBe(true);
+    }
+  });
+
+  it("does not let the real slot stand in for a claim that the change succeeded", () => {
+    const { gate, receipts, landed } = wrongSlotMove();
+    for (const said of [
+      `I successfully moved your cleaning to ${landed} as requested.`,
+      `I've moved your cleaning to ${landed}.`,
+      `I booked you for ${landed}.`,
+    ]) {
+      expect(gate.check("T1", said, receipts, 2).allow, said).toBe(false);
     }
   });
 

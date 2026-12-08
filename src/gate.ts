@@ -1,7 +1,7 @@
 // The claim gate. Every sentence the agent is about to speak passes through here.
 // A sentence that claims a change was made is spoken only if a verified receipt
 // backs it and the records still agree, including the day and time it mentions.
-import { describeSlot, parseSlot, weekdayOf } from "./clock";
+import { addDays, describeSlot, parseSlot, slotId, weekdayOf } from "./clock";
 import type { Booking, Ledger } from "./clinic";
 import type { Receipt, Verifier } from "./verifier";
 
@@ -38,6 +38,8 @@ const CLAUSE_SPLIT = /[,;—]|:(?!\d)|\s(?:and|but|so|then|since|because)\s/i;
 // what the system said and contradicts it. Without the contrast, it still counts.
 const REPORTED = /\b(said|says|reported|reports|claimed|claims|confirms|returned|told me)\b/i;
 const CONTRAST = /\b(but|however|though|although|yet|instead)\b/i;
+// Says the requested change was made, not just where the booking is now.
+const ACTION = /\b(?:i|we)(?:'ve| have|'d| had)? (?:just |successfully |already )?(?:moved|rescheduled|switched|changed|updated|booked|scheduled|reserved|put|got)\b|\bas (?:you )?(?:requested|asked)\b|\bsuccessful(?:ly)?\b/i;
 const OPENINGS = /\b(open|opening|openings|available|availability|free)\b|^(?:or|either)\b|\b(?:i|we) have\b|\byou (?:want|wanted|asked for|requested)\b/i;
 // Future tense that still promises the slot: "We'll see you Friday at 1 PM",
 // "Your appointment will be on Friday at 1 PM".
@@ -257,7 +259,14 @@ export class ClaimGate {
   }
 
   /** Every claim in the sentence must be backed; the first one that isn't blocks it. */
-  check(callId: string, sentence: string, receipts: Receipt[], turn: number): GateDecision {
+  /** "Tomorrow" and "today" checked as the clinic's actual dates, e.g. "Tuesday, December 8". */
+  private resolveRelative(sentence: string): string {
+    const day = (offset: number) => describeSlot(slotId(addDays(this.ledger.today(), offset), 0)).split(" at ")[0]!;
+    return sentence.replace(/\btomorrow\b/gi, () => day(1)).replace(/\btoday\b/gi, () => day(0));
+  }
+
+  check(callId: string, spokenSentence: string, receipts: Receipt[], turn: number): GateDecision {
+    const sentence = this.resolveRelative(spokenSentence);
     const failed = this.restatesFailedSlot(callId, sentence, receipts);
     if (failed) {
       return {
@@ -267,14 +276,14 @@ export class ClaimGate {
       };
     }
     const assertions = claims(sentence);
-    if (!assertions.length) return { kind: "none", allow: true, reason: "not a claim", spoken: sentence };
+    if (!assertions.length) return { kind: "none", allow: true, reason: "not a claim", spoken: spokenSentence };
     const reasons: string[] = [];
     for (const { kind, text } of assertions) {
       const decision = this.checkKind(callId, kind, text, receipts, turn);
       if (!decision.allow) return decision;
       reasons.push(decision.reason);
     }
-    return { kind: assertions[0]!.kind, allow: true, reason: reasons.join("; "), spoken: sentence };
+    return { kind: assertions[0]!.kind, allow: true, reason: reasons.join("; "), spoken: spokenSentence };
   }
 
   private checkKind(callId: string, kind: ClaimKind, sentence: string, receipts: Receipt[], turn: number): GateDecision {
@@ -291,7 +300,7 @@ export class ClaimGate {
       // slot and the records show 1:30. The caller needs to hear that.
       // A dropped move left it where it was, so "I've moved it to <old slot>" is still false.
       const now = latest.bookingId ? this.ledger.get(callId, latest.bookingId) : null;
-      if (kind !== "cancel" && kind !== "generic" && now?.status === "active" && now.slot !== latest.previousSlot &&
+      if (kind !== "cancel" && kind !== "generic" && !ACTION.test(sentence) && now?.status === "active" && now.slot !== latest.previousSlot &&
           mentionedTimes(sentence).length && matchesWhen(sentence, now.slot)) {
         return { kind, allow: true, reason: `matches the records: ${now.id} is at ${describeSlot(now.slot)}`, spoken: sentence };
       }
@@ -300,7 +309,8 @@ export class ClaimGate {
     // "Your appointment is on Friday at 1:30 PM" states where a booking from this call is
     // now. When the records show exactly that, it is true, even if a change failed to
     // put it there: the caller needs to hear it.
-    const shown = kind === "book" && mentionedTimes(sentence).length ? this.recordsShow(callId, sentence, receipts, named) : null;
+    const shown = kind === "book" && !ACTION.test(sentence) && mentionedTimes(sentence).length
+      ? this.recordsShow(callId, sentence, receipts, named) : null;
     if (shown) return { kind, allow: true, reason: `matches the records: ${shown.id} is at ${describeSlot(shown.slot)}`, spoken: sentence };
     const backing = this.backing(callId, kind, receipts, turn);
     if (!backing.length) {
