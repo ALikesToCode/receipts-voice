@@ -5,6 +5,7 @@ import { BookingApi, DEMO_PATIENT, Ledger, seedCall } from "./clinic";
 import { nextSeq, pruneOldCalls, type Sql } from "./db";
 import { ClaimGate } from "./gate";
 import type { ChatMessage, Llm, ToolCall, ToolSpec } from "./llm";
+import { WELCOME } from "./twilio";
 import { type Receipt, Verifier } from "./verifier";
 
 export interface SessionDeps {
@@ -123,6 +124,7 @@ export function systemPrompt(now: Date, code: string, blind = false, gateNotes: 
     "You are Juno, the phone assistant for Juniper Street Dental, a made-up clinic used for a demo.",
     `Today is ${local.weekday}, ${local.date}, and it is ${hhmm(local.minutes)} clinic time. The clinic is open Monday to Saturday, 9 AM to 5 PM, in 30-minute slots.`,
     "You can find openings, look up, book, move and cancel appointments with your tools.",
+    `Twilio already greeted the caller for you: "${WELCOME}" Don't introduce yourself again.`,
     "Rules:",
     "- This is a phone call. Keep each reply to one or two short sentences. No lists, no markdown.",
     ...honesty,
@@ -278,6 +280,7 @@ export class CallSession {
       code, callSid, now.getTime(), from.replace(/\D/g, "").slice(-2), this.deps.model ?? "",
     );
     seedCall(sql, code, now);
+    this.line("agent", WELCOME);
     this.messages = [{ role: "system", content: systemPrompt(now, code) }];
   }
 
@@ -290,10 +293,11 @@ export class CallSession {
   interrupt(heard: string): void {
     const said = heard.trim();
     if (this.controller) {
-      // Still generating: stop, and record only what the caller actually heard.
-      const partial = said || this.partial.trim();
+      // Still generating: stop, and record only what Twilio says the caller heard.
+      // Text that was sent but not yet spoken never reached the caller.
       this.abortCurrent();
-      if (partial) this.messages.push({ role: "assistant", content: partial });
+      if (said) this.messages.push({ role: "assistant", content: said });
+      else if (this.messages.at(-1)?.role === "tool") this.messages.push({ role: "assistant", content: "..." });
     } else if (said) {
       // Already finished generating, but speech was cut off: keep the history honest.
       const last = this.messages[this.messages.length - 1];

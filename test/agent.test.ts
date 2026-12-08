@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CallSession, receiptCode, SentenceSplitter } from "../src/agent";
 import { CORRECTION } from "../src/gate";
 import type { ChatMessage, Llm, LlmEvent, ToolSpec } from "../src/llm";
+import { WELCOME } from "../src/twilio";
 import { memorySql, MONDAY } from "./helpers";
 
 /** A model that plays back scripted steps, one step per call to stream(). */
@@ -212,6 +213,39 @@ describe("CallSession", () => {
       { role: "assistant", content: "Here are all" },
       { role: "user", content: "Just Friday please." },
     ]);
+  });
+
+  it("forgets text the caller never heard when they interrupt before it is spoken", async () => {
+    let round = 0;
+    let secondCall: ChatMessage[] = [];
+    const llm: Llm = {
+      async *stream(messages: ChatMessage[], _tools: ToolSpec[], signal: AbortSignal) {
+        round++;
+        if (round === 1) {
+          yield { type: "text", text: "Your best option is Friday at 2 PM. " };
+          await new Promise((resolve) => signal.addEventListener("abort", resolve));
+          throw new DOMException("aborted", "AbortError");
+        }
+        secondCall = structuredClone(messages);
+        yield { type: "text", text: "Sure." };
+      },
+    };
+    const { spoken, session, say } = await startCall(llm);
+    const turn = say("What do you have?");
+    while (!spoken().includes("Friday")) await new Promise((r) => setTimeout(r, 1));
+    await session.handle(JSON.stringify({ type: "interrupt", utteranceUntilInterrupt: "" }));
+    await turn;
+    await say("Just mornings please.");
+    expect(JSON.stringify(secondCall)).not.toContain("Friday at 2 PM");
+    expect(secondCall.at(-1)).toEqual({ role: "user", content: "What do you have? Just mornings please." });
+  });
+
+  it("puts the greeting in the transcript and tells the model it was said", async () => {
+    const llm = new ScriptedLlm([]);
+    const { sql, say } = await startCall(llm);
+    await say("Hi.");
+    expect(sql.all(`SELECT role, text FROM lines ORDER BY seq LIMIT 1`)).toEqual([{ role: "agent", text: WELCOME }]);
+    expect(llm.calls[0]![0]!.content).toContain(`already greeted the caller for you: "${WELCOME}"`);
   });
 
   it("ignores partial prompts and ends the call when asked", async () => {
