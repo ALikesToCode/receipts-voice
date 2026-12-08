@@ -404,6 +404,7 @@ export class CallSession {
 
   private async respond(generation: number, signal: AbortSignal): Promise<void> {
     let finished = false;
+    let reply = "";
     for (let step = 0; step < MAX_STEPS; step++) {
       const splitter = new SentenceSplitter();
       this.partial = "";
@@ -420,6 +421,7 @@ export class CallSession {
       const rest = splitter.flush();
       if (rest) this.partial += this.say(rest);
       const spoken = this.partial.trim();
+      reply += this.partial;
       if (calls.length) {
         this.messages.push({
           role: "assistant",
@@ -449,14 +451,19 @@ export class CallSession {
       this.line("agent", UNFINISHED_LINE);
     }
     this.deps.send({ type: "text", token: "", last: true });
-    if (this.endRequested && !this.ended) {
-      this.ended = true;
-      this.line("system", "Agent ended the call.");
-      const send = () => this.deps.send({ type: "end", handoffData: JSON.stringify({ reason: "caller finished" }) });
-      const delay = this.deps.endDelayMs ?? 3000;
-      if (delay > 0) setTimeout(send, delay);
-      else send();
-    }
+    if (this.endRequested) this.endCall(reply, "caller finished");
+  }
+
+  /** Hang up once Twilio has had time to speak `lastWords`; ending the session cuts speech off. */
+  private endCall(lastWords: string, reason: string): void {
+    if (this.ended) return;
+    this.ended = true;
+    this.line("system", "Agent ended the call.");
+    const send = () => this.deps.send({ type: "end", handoffData: JSON.stringify({ reason }) });
+    // About 14 characters a second of speech, plus time for speech to start.
+    const delay = this.deps.endDelayMs ?? Math.min(15_000, 2_500 + lastWords.trim().length * 70);
+    if (delay > 0) setTimeout(send, delay);
+    else send();
   }
 
   runTool(call: ToolCall): Record<string, unknown> {
