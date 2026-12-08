@@ -355,6 +355,9 @@ export class ClaimGate {
       if (r.kind === "lookup" || (!timeless && r.turn !== turn)) return false;
       if (r.turn !== turn && r.verdict === "failed" && r.bookingId &&
           receipts.slice(i + 1).some((l) => l.kind === "lookup" && l.observed.some((b) => b.id === r.bookingId))) return false;
+      // A retry that worked on the same booking replaces the failure.
+      if (r.verdict === "failed" && r.bookingId &&
+          receipts.slice(i + 1).some((l) => l.kind === r.kind && l.bookingId === r.bookingId && l.verdict === "verified")) return false;
       if (kind !== "generic" && r.kind !== kind && !(kind === "book" && (r.verdict === "failed" || (r.kind === "move" && !NAMES_BOOKING.test(sentence))))) return false;
       const patient = r.patient ?? r.observed.find((b) => b.id === r.bookingId)?.patient;
       return !named.length || (patient && named.includes(patient.toLowerCase()));

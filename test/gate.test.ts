@@ -438,6 +438,10 @@ describe("after a change fails its check", () => {
     const again = verifier.checkMove("T1", 3, "B-1001", slot, api.move("T1", "B-1001", slot), seen.observed[0]!.slot);
     expect(again.verdict).toBe("verified");
     expect(gate.check("T1", "Confirmed!", [seen, moved, again], 3).allow).toBe(true);
+    for (const said of ["You're all booked!", "Your cleaning is scheduled."]) {
+      expect(gate.check("T1", said, [seen, moved, again], 3).allow, said).toBe(true);
+      expect(gate.check("T1", said, [seen, moved, again], 4).allow, said).toBe(true);
+    }
   });
 
   it("takes only a plain statement of where it is now as matching the records", () => {
