@@ -23,6 +23,9 @@ const MAX_STEPS = 5;
 const STALLED_LINE = "Sorry, that's taking me longer than it should. Could you say that again?";
 const TROUBLE_LINE = "Sorry, I'm having trouble right now. Please call back in a minute.";
 const UNFINISHED_LINE = "Sorry, I couldn't finish that. Could you say it again?";
+/** The number is public and the credit is finite, so a demo call has a time limit. */
+const MAX_CALL_MS = 10 * 60_000;
+const LIMIT_LINE = "We've reached the ten-minute limit for this demo call. Thanks for calling Juniper Street Dental. Goodbye!";
 
 class ModelStalled extends Error {}
 
@@ -200,6 +203,7 @@ const KEY_MODES: Record<string, { column: "chaos" | "blind"; name: string; on: s
 
 export class CallSession {
   callId: string | null = null;
+  private startedAt = 0;
   private messages: ChatMessage[] = [];
   private receipts: Receipt[] = [];
   private turn = 0;
@@ -273,6 +277,7 @@ export class CallSession {
     }
     this.callId = code;
     const now = this.now();
+    this.startedAt = now.getTime();
     pruneOldCalls(sql, now.getTime());
     const from = String(msg.from ?? "");
     sql.run(
@@ -333,6 +338,13 @@ export class CallSession {
   async startTurn(text: string): Promise<void> {
     if (!this.callId || this.ended || !text.trim()) return;
     this.abortCurrent();
+    if (this.now().getTime() - this.startedAt >= MAX_CALL_MS) {
+      this.line("caller", text);
+      this.deps.send({ type: "text", token: LIMIT_LINE, last: true });
+      this.line("agent", LIMIT_LINE);
+      this.endCall(LIMIT_LINE, "time limit");
+      return;
+    }
     const generation = this.generation;
     this.turn++;
     const last = this.messages[this.messages.length - 1];

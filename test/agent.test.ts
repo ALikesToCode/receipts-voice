@@ -248,6 +248,20 @@ describe("CallSession", () => {
     expect(llm.calls[0]![0]!.content).toContain(`already greeted the caller for you: "${WELCOME}"`);
   });
 
+  it("ends a call that runs past ten minutes", async () => {
+    const llm = new ScriptedLlm([]);
+    let now = MONDAY;
+    const sql = memorySql();
+    const sent: Array<Record<string, unknown>> = [];
+    const session = new CallSession({ sql, llm, send: (m) => sent.push(m), now: () => now, endDelayMs: 0 });
+    await session.handle(JSON.stringify({ type: "setup", callSid: "CA-long" }));
+    now = new Date(MONDAY.getTime() + 11 * 60_000);
+    await session.handle(JSON.stringify({ type: "prompt", voicePrompt: "One more thing.", last: true }));
+    expect(llm.calls).toHaveLength(0);
+    expect(sent.at(-2)).toMatchObject({ type: "text", token: expect.stringMatching(/ten-minute limit/), last: true });
+    expect(sent.at(-1)).toEqual({ type: "end", handoffData: JSON.stringify({ reason: "time limit" }) });
+  });
+
   it("ignores partial prompts and ends the call when asked", async () => {
     const llm = new ScriptedLlm([[{ type: "text", text: "Goodbye!" }, call("end_call")], [{ type: "text", text: "" }]]);
     const { sent, say, session } = await startCall(llm);
