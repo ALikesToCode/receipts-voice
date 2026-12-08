@@ -415,6 +415,32 @@ describe("CallSession", () => {
     expect(sql.all(`SELECT text FROM lines WHERE role = 'system'`)).toEqual([{ text: "The model took too long to answer." }]);
   });
 
+  it("keeps an offer that was already spoken when the model stalls", async () => {
+    let round = 0;
+    let next: ChatMessage[] = [];
+    const llm: Llm = {
+      async *stream(messages, _tools, signal) {
+        round++;
+        if (round > 1) {
+          next = structuredClone(messages);
+          yield { type: "text", text: "Booked." };
+          return;
+        }
+        yield { type: "text", text: "I have Friday at 2 PM. " };
+        await new Promise((resolve) => signal.addEventListener("abort", resolve));
+        throw new DOMException("aborted", "AbortError");
+      },
+    };
+    const session = new CallSession({ sql: memorySql(), llm, send: () => {}, now: () => MONDAY, stallMs: 20 });
+    await session.handle(JSON.stringify({ type: "setup", callSid: "CA-offer" }));
+    await session.handle(JSON.stringify({ type: "prompt", voicePrompt: "Anything Friday?", last: true }));
+    await session.handle(JSON.stringify({ type: "prompt", voicePrompt: "Yes, that time.", last: true }));
+    expect(next.at(-2)).toEqual({
+      role: "assistant",
+      content: "I have Friday at 2 PM. Sorry, that's taking me longer than it should. Could you say that again?",
+    });
+  });
+
   it("speaks up when the model keeps calling tools", async () => {
     const llm = new ScriptedLlm(Array.from({ length: 6 }, () => [call("find_openings", { day: "friday" })]));
     const { spoken, say, sent } = await startCall(llm);

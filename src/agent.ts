@@ -407,7 +407,9 @@ export class CallSession {
       const status = /\b([45]\d\d)\b/.exec(String(error))?.[1];
       this.line("system", stalled ? "The model took too long to answer." : `Model error${status ? ` (HTTP ${status})` : ""}.`);
       const line = stalled ? STALLED_LINE : TROUBLE_LINE;
-      this.messages.push({ role: "assistant", content: line });
+      // Keep what was already sent this step, such as an offered time the caller may answer.
+      const sent = this.partial.trim();
+      this.messages.push({ role: "assistant", content: sent ? `${sent} ${line}` : line });
       this.speak(line);
     } finally {
       if (this.controller === controller) this.controller = null;
