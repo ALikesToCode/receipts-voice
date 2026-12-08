@@ -138,9 +138,13 @@ export function mentionedDates(sentence: string): string[] {
 // "Friday morning" names a time; "have a great evening" does not.
 const PART_OF_DAY = /(?<!\b(?:good|great|nice|lovely|wonderful|enjoy your|rest of your) )\b(morning|afternoon|evening)\b/gi;
 
+/** Names a time, weekday or date. A part of day alone ("this morning") does not. */
+function namesSlot(sentence: string): boolean {
+  return mentionedTimes(sentence).length + mentionedWeekdays(sentence).length + mentionedDates(sentence).length > 0;
+}
+
 function mentionsWhen(sentence: string): boolean {
-  return mentionedTimes(sentence).length + mentionedWeekdays(sentence).length + mentionedDates(sentence).length > 0 ||
-    sentence.search(PART_OF_DAY) >= 0;
+  return namesSlot(sentence) || sentence.search(PART_OF_DAY) >= 0;
 }
 
 function matchesWhen(sentence: string, slot: string): boolean {
@@ -261,7 +265,7 @@ export class ClaimGate {
     const restates = (text: string) =>
       !text.endsWith("?") && !FUTURE.test(text.replace(PROMISED, " ")) && !CONDITIONAL.test(text) && !NEGATION.test(text) &&
       !OPENINGS.test(text) && !CALENDAR_TALK.test(text) && !(contrast && REPORTED.test(text)) &&
-      mentionsWhen(text) && matchesWhen(text, last.requestedSlot!) && !(landed && matchesWhen(text, landed));
+      namesSlot(text) && matchesWhen(text, last.requestedSlot!) && !(landed && matchesWhen(text, landed));
     return segments(sentence.replace(/[‘’]/g, "'")).some(restates) ? last : null;
   }
 

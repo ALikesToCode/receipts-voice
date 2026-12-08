@@ -453,6 +453,17 @@ describe("after a change fails its check", () => {
     expect(gate.check("T1", `Your check-up is scheduled for ${when}.`, [seen, booked, moved], 2).allow).toBe(false);
   });
 
+  it("does not take a part of the day alone as a restatement of a failed booking", () => {
+    const { sql, api, verifier, ledger, gate } = world();
+    const slot = ledger.openings("T1", { day: "tuesday" })[0]!;
+    expect(describeSlot(slot)).toMatch(/ AM$/);
+    sql.run(`UPDATE calls SET chaos = 1 WHERE id = 'T1'`); // next fault: dropped
+    const booked = verifier.checkBook("T1", 1, "Ana Lima", slot, api.book("T1", "Ana Lima", slot, "cleaning"));
+    expect(booked.verdict).toBe("failed");
+    expect(gate.check("T1", "Thanks for calling this morning!", [booked], 1).allow).toBe(true);
+    expect(gate.check("T1", "See you Tuesday morning!", [booked], 1).allow).toBe(false);
+  });
+
   it("says what the records show in place of a false move confirmation after a dropped move", () => {
     const { sql, api, verifier, ledger, gate } = world();
     const seen = verifier.lookup("T1", 1, "Sam Rivera");
