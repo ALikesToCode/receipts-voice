@@ -1,7 +1,7 @@
 // The claim gate. Every sentence the agent is about to speak passes through here.
 // A sentence that claims a change was made is spoken only if a verified receipt
 // backs it and the records still agree, including the day and time it mentions.
-import { parseSlot, weekdayOf } from "./clock";
+import { describeSlot, parseSlot, weekdayOf } from "./clock";
 import type { Booking, Ledger } from "./clinic";
 import type { Receipt, Verifier } from "./verifier";
 
@@ -20,21 +20,29 @@ const CANCEL_STATE = /\b(?:you(?:'re| are)|(?:appointment|booking|visit|cleaning
 const CANCEL_SCHEDULE = /\b(?:you(?:'re| are)|(?:appointment|visit|cleaning) is) no longer (?:booked|scheduled)\b/i;
 const OPERATION_RESULT = /\b(cancellation|reschedule|time change|booking) (?:has (?:been )?|is |was )?(?:confirmed|complete|completed|gone through|went through)\b/i;
 const SLOT_FRAGMENT = /^(?:(?:at|on|for)\s|\d|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)\b)/i;
+const DAY_WORD = "(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|\\d)";
+const VISIT = "(?:appointment|booking|cleaning|check-?up|visit)";
 const PATTERNS: Array<[Completion, RegExp]> = [
-  ["cancel", /\b(cancel+ed|removed (your|the) (appointment|booking)|(?:took|taken) (you|it) off (the|our) (calendar|schedule))\b/i],
-  ["move", /\b(moved|rescheduled|switched (it|you|your appointment)|changed (it|your appointment)|move (?:is confirmed|went through)|(?:appointment|cleaning|visit) is now (?:at|on|set for)|new (?:time|slot) is confirmed)\b/i],
-  ["book", /\b(booked|scheduled|reserved|confirmed|locked (you )?in|got you (down|in)|have you down|put you down|added you|(is|are|you'?re|you are) (all )?set for|(you'?re|you are) down for|(?:is|are|you're) on (?:the|our) (books|calendar|schedule)|(?:you're|you are) in for (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d)|pencil(?:l)?ed you in)\b/i],
-  ["generic", /\b(all set|all done|you'?re set|you are set|taken care of|good to go|that'?s done|it'?s done|(?:that|it) went through)\b|\bdone[.!]?\s*$/i],
+  ["cancel", new RegExp(`\\b(cancel+ed|removed (your|the) ${VISIT}|(?:took|taken) (you|it) off (the|our) (calendar|schedule)|was able to cancel|managed to cancel)\\b`, "i")],
+  ["move", new RegExp(`\\b(moved|rescheduled|switched (it|you|your ${VISIT})|changed (it|you|your ${VISIT})|changed to|updated (it|you|your ${VISIT})|move (?:is confirmed|went through)|${VISIT} is now (?:at |on |set for |for )?${DAY_WORD}|new (?:${VISIT} )?(?:time|slot) is|(?:was able|managed) to (?:move|reschedule|change|switch))`, "i")],
+  ["book", new RegExp(`\\b(booked|scheduled|reserved|confirmed|locked (you )?in|got you (down|in|on|for)|have you (down|on|for)|put you down|added you|(is|are|you'?re|you are) (all )?set for|(you'?re|you are) down for|(?:is|are|you're) on (?:the|our) (books|calendar|schedule)|(?:you're|you are) (?:in|on) for ${DAY_WORD}|${VISIT} is (?:still )?(?:at|on|for) ${DAY_WORD}|see you (?:on )?${DAY_WORD}|pencil(?:l)?ed you in|(?:was able|managed) to book)`, "i")],
+  ["generic", /\b(all set|all done|you'?re set|you are set|taken care of|good to go|that'?s done|it'?s done|(?:that|it) went through|success(?:ful(?:ly)?)?)\b|\bdone[.!]?\s*$/i],
 ];
 
-const FUTURE = /\b(i'?ll|i will|we'?ll|we will|going to|let me|shall i|should i|would you|do you want|want me to|if|whether|once i|before i|can be|will be|would be|could be|to (?:get|be)|i can (book|move|cancel|change))\b/i;
+const FUTURE = /\b(i'?ll|i will|we'?ll|we will|going to|let me|shall i|should i|would you|do you want|want me to|if|whether|once i|before i|can be|will be|would be|could be|to (?:get|be)|i can (book|move|cancel|change)|tried|attempted)\b/i;
 const NEGATION = /\b(not|never|unable|failed|cannot|no longer)\b|n't\b/i;
 const CALENDAR_TALK = /\b(fully booked|booked (up|solid)|is booked out|are booked out)\b/i;
 const CONDITIONAL = /^\s*(once|when|if|as soon as|until|after|whether)\b/i;
 const CLAUSE_SPLIT = /[,;—]|:(?!\d)|\s(?:and|but|so|then)\s/i;
+// "The booking system said it moved you, but our records still show Tuesday" reports
+// what the system said and contradicts it. Without the contrast, it still counts.
+const REPORTED = /\b(said|says|reported|reports|claimed|claims|returned|told me)\b/i;
+const CONTRAST = /\b(but|however|though|although|yet|instead)\b/i;
+const OPENINGS = /\b(open|opening|openings|available|availability|free)\b/i;
 
-function classifyClause(c: string): ClaimKind {
+function classifyClause(c: string, contrast = false): ClaimKind {
   if (!c || c.endsWith("?") || FUTURE.test(c) || CONDITIONAL.test(c) || CALENDAR_TALK.test(c)) return "none";
+  if (contrast && REPORTED.test(c)) return "none";
   for (const cancelled of [CANCEL_STATE, CANCEL_SCHEDULE]) {
     if (cancelled.test(c) && !NEGATION.test(c.replace(cancelled, ""))) return "cancel";
   }
@@ -49,12 +57,16 @@ function classifyClause(c: string): ClaimKind {
 
 // Keep vocatives and trailing slot details with their assertion. A question or
 // offer in a neighbouring clause supplies no evidence about the assertion.
+function clauses(sentence: string): string[] {
+  return sentence.replace(/[‘’]/g, "'").split(CLAUSE_SPLIT).map((p) => (p ?? "").trim());
+}
+
 function claims(sentence: string) {
-  const parts = sentence.replace(/[‘’]/g, "'").split(CLAUSE_SPLIT).map((p) => p.trim());
+  const contrast = CONTRAST.test(sentence);
   const out: Array<{ kind: Completion; text: string }> = [];
   let prefix = "";
-  for (const part of parts) {
-    const kind = classifyClause(part);
+  for (const part of clauses(sentence)) {
+    const kind = classifyClause(part, contrast);
     if (kind !== "none") {
       out.push({ kind, text: (prefix + part).trim() });
       prefix = "";
@@ -81,6 +93,8 @@ export function classify(sentence: string): ClaimKind {
 
 const WEEKDAY_RE = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/gi;
 const TIME_RE = /\b(\d{1,2})(?::(\d{2}))?\s*(a\.?\s?m\.?|p\.?\s?m\.?)/gi;
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const DATE_RE = new RegExp(`\\b(${MONTHS.join("|")})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`, "gi");
 
 export function mentionedTimes(sentence: string): number[] {
   const out: number[] = [];
@@ -99,11 +113,57 @@ export function mentionedWeekdays(sentence: string): string[] {
   return [...sentence.matchAll(WEEKDAY_RE)].map((m) => m[1]!.toLowerCase());
 }
 
+/** Calendar dates named in the sentence, as "MM-DD". */
+export function mentionedDates(sentence: string): string[] {
+  return [...sentence.matchAll(DATE_RE)].map((m) =>
+    `${String(MONTHS.indexOf(m[1]!.toLowerCase()) + 1).padStart(2, "0")}-${m[2]!.padStart(2, "0")}`);
+}
+
+function mentionsWhen(sentence: string): boolean {
+  return mentionedTimes(sentence).length + mentionedWeekdays(sentence).length + mentionedDates(sentence).length > 0;
+}
+
 function matchesWhen(sentence: string, slot: string): boolean {
   const p = parseSlot(slot);
   if (!p) return false;
   return mentionedTimes(sentence).every((time) => time === p.minutes) &&
-    mentionedWeekdays(sentence).every((day) => day === weekdayOf(p.date).toLowerCase());
+    mentionedWeekdays(sentence).every((day) => day === weekdayOf(p.date).toLowerCase()) &&
+    mentionedDates(sentence).every((date) => date === p.date.slice(5));
+}
+
+/** "I've moved your 10 AM cleaning to Friday at 2 PM": the old and new slot, with or without "from". */
+function moveEnds(sentence: string): [string, string] | null {
+  const from = /\bfrom (.+?) to (.+)/i.exec(sentence);
+  if (from) return [from[1]!, from[2]!];
+  const at = sentence.search(/\sto\s(?!.*\sto\s)/i);
+  if (at < 0) return null;
+  const before = sentence.slice(0, at);
+  const after = sentence.slice(at + 4);
+  return mentionsWhen(before) && mentionsWhen(after) ? [before, after] : null;
+}
+
+/**
+ * Clauses with bare slot details ("Friday at 1 PM") joined to the clause after them,
+ * or to the one before when they come last.
+ */
+function segments(sentence: string): string[] {
+  const out: string[] = [];
+  let prefix = "";
+  for (const part of clauses(sentence)) {
+    if (!part) continue;
+    const rest = part.replace(TIME_RE, "").replace(WEEKDAY_RE, "").replace(DATE_RE, "")
+      .replace(/\b(at|on|for|the|in|this|next|morning|afternoon|evening)\b|[.!]/gi, "").trim();
+    if (mentionsWhen(part) && !rest) prefix += part + " ";
+    else {
+      out.push(prefix + part);
+      prefix = "";
+    }
+  }
+  if (prefix) {
+    if (out.length) out[out.length - 1] += " " + prefix.trim();
+    else out.push(prefix.trim());
+  }
+  return out;
 }
 
 /** Known patients named in the sentence, by first or last name. */
@@ -114,6 +174,8 @@ export function mentionedPatients(sentence: string, known: string[]): string[] {
 
 export const BLOCKED_LINE = "Sorry, I can't confirm that in our records yet, so I won't tell you it's done.";
 export const MISMATCH_LINE = "Let me correct myself: our records don't match the time I was about to give you.";
+/** Opens the line spoken in place of a claim about a change that failed its check. */
+export const CORRECTION = "Sorry, I can't confirm that.";
 
 export class ClaimGate {
   constructor(private verifier: Verifier, private ledger: Ledger) {}
@@ -124,8 +186,10 @@ export class ClaimGate {
     const latestChange = receipts.findLast((r) => r.kind !== "lookup");
     for (const r of receipts) {
       if (r.verdict !== "verified") continue;
+      // "You're all set" refers to the latest change, made in this turn or the one before
+      // ("Great, thanks." "You're all set.").
       if (kind === "generic" && r !== latestChange) continue;
-      if (kind === "generic" && (r.turn !== turn || r.kind === "lookup")) continue;
+      if (kind === "generic" && (r.turn < turn - 1 || r.kind === "lookup")) continue;
       if (kind === "book" && !["book", "move", "lookup"].includes(r.kind)) continue;
       if (kind === "move" && r.kind !== "move") continue;
       if (kind === "cancel" && r.kind !== "cancel") continue;
@@ -142,8 +206,44 @@ export class ClaimGate {
     return [...out.values()];
   }
 
+  /** What the caller hears instead of a claim about a failed change: what the records show. */
+  private correction(callId: string, r: Receipt): string {
+    const b = r.bookingId ? this.ledger.get(callId, r.bookingId) : null;
+    if (b?.status === "active") return `${CORRECTION} Our records show the appointment on ${describeSlot(b.slot)}.`;
+    if (r.kind === "book") return `${CORRECTION} That booking isn't in our records.`;
+    return BLOCKED_LINE;
+  }
+
+  /**
+   * After a book or move fails its check, a plain statement of the slot it asked for
+   * ("See you Friday at 1 PM", "Your new time is Friday at 1 PM") is a claim that it
+   * happened, whatever the wording. Questions, offers, negations and reports of what
+   * the booking system said are not.
+   */
+  private restatesFailedSlot(callId: string, sentence: string, receipts: Receipt[]): Receipt | null {
+    const last = receipts.findLast((r) => r.kind !== "lookup");
+    if (!last || last.verdict !== "failed" || !last.requestedSlot || last.kind === "cancel") return null;
+    const now = last.bookingId ? this.ledger.get(callId, last.bookingId) : null;
+    const landed = now?.status === "active" ? now.slot : null;
+    if (landed === last.requestedSlot) return null;
+    const contrast = CONTRAST.test(sentence);
+    const restates = (text: string) =>
+      !text.endsWith("?") && !FUTURE.test(text) && !CONDITIONAL.test(text) && !NEGATION.test(text) &&
+      !OPENINGS.test(text) && !CALENDAR_TALK.test(text) && !(contrast && REPORTED.test(text)) &&
+      mentionsWhen(text) && matchesWhen(text, last.requestedSlot!) && !(landed && matchesWhen(text, landed));
+    return segments(sentence.replace(/[‘’]/g, "'")).some(restates) ? last : null;
+  }
+
   /** Every claim in the sentence must be backed; the first one that isn't blocks it. */
   check(callId: string, sentence: string, receipts: Receipt[], turn: number): GateDecision {
+    const failed = this.restatesFailedSlot(callId, sentence, receipts);
+    if (failed) {
+      return {
+        kind: failed.kind as Completion, allow: false,
+        reason: `restates ${describeSlot(failed.requestedSlot!)}, which failed its check`,
+        spoken: this.correction(callId, failed),
+      };
+    }
     const assertions = claims(sentence);
     if (!assertions.length) return { kind: "none", allow: true, reason: "not a claim", spoken: sentence };
     const reasons: string[] = [];
@@ -160,12 +260,19 @@ export class ClaimGate {
     for (const r of receipts) if (r.patient) known.add(r.patient);
     const named = mentionedPatients(sentence, [...known]).map((n) => n.toLowerCase());
     const latest = receipts.findLast((r) => {
-      if (r.turn !== turn || r.kind !== kind) return false;
+      if (r.turn !== turn || r.kind === "lookup" || (kind !== "generic" && r.kind !== kind)) return false;
       const patient = r.patient ?? r.observed.find((b) => b.id === r.bookingId)?.patient;
       return !named.length || (patient && named.includes(patient.toLowerCase()));
     });
     if (latest?.verdict === "failed") {
-      return { kind, allow: false, reason: "the latest change failed its check", spoken: BLOCKED_LINE };
+      // "Your cleaning is now at 1:30 PM" is true when the change landed in the wrong
+      // slot and the records show 1:30. The caller needs to hear that.
+      const now = latest.bookingId ? this.ledger.get(callId, latest.bookingId) : null;
+      if (kind !== "cancel" && kind !== "generic" && now?.status === "active" &&
+          mentionedTimes(sentence).length && matchesWhen(sentence, now.slot)) {
+        return { kind, allow: true, reason: `matches the records: ${now.id} is at ${describeSlot(now.slot)}`, spoken: sentence };
+      }
+      return { kind, allow: false, reason: "the latest change failed its check", spoken: this.correction(callId, latest) };
     }
     const backing = this.backing(callId, kind, receipts, turn);
     if (!backing.length) {
@@ -175,12 +282,12 @@ export class ClaimGate {
     if (!scope.length) {
       return { kind, allow: false, reason: "no verified receipt backs this for the patient named", spoken: BLOCKED_LINE };
     }
-    const move = kind === "move" && /\bfrom (.+?) to (.+)/i.exec(sentence);
+    const move = kind === "move" ? moveEnds(sentence) : null;
     if (move) {
       scope = scope.filter((b) => receipts.some((r) => r.kind === "move" && r.bookingId === b.id &&
-        r.previousSlot && this.verifier.stillTrue(callId, r) && matchesWhen(move[1]!, r.previousSlot)));
+        r.previousSlot && this.verifier.stillTrue(callId, r) && matchesWhen(move[0], r.previousSlot)));
     }
-    scope = scope.filter((b) => matchesWhen(move ? move[2]! : sentence, b.slot));
+    scope = scope.filter((b) => matchesWhen(move ? move[1] : sentence, b.slot));
     if (!scope.length || named.some((name) => !scope.some((b) => b.patient.toLowerCase() === name))) {
       return { kind, allow: false, reason: "day or time does not match the records", spoken: MISMATCH_LINE };
     }

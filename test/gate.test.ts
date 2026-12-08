@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BookingApi, Ledger, seedCall } from "../src/clinic";
-import { BLOCKED_LINE, ClaimGate, claimKinds, classify, MISMATCH_LINE, mentionedTimes } from "../src/gate";
+import { describeSlot } from "../src/clock";
+import { BLOCKED_LINE, ClaimGate, claimKinds, classify, CORRECTION, MISMATCH_LINE, mentionedDates, mentionedTimes } from "../src/gate";
 import { Verifier } from "../src/verifier";
 import { memorySql, MONDAY } from "./helpers";
 
@@ -33,6 +34,15 @@ describe("classify", () => {
     ["Your appointment is set for Tuesday at 9 AM.", "book"],
     ["You're down for Friday at 2 PM.", "book"],
     ["I've added you for Thursday morning.", "book"],
+    ["I was able to move your cleaning to Friday at 2 PM.", "move"],
+    ["Your cleaning has been changed to Friday at 1 PM.", "move"],
+    ["I've updated your appointment to Friday at 1 PM.", "move"],
+    ["Your appointment is now Friday at 1 PM.", "move"],
+    ["Your new appointment time is Friday at 1 PM.", "move"],
+    ["I've got you on Friday at 1 PM.", "book"],
+    ["See you Friday at 1 PM!", "book"],
+    ["Success, your cleaning is on Friday at 1 PM.", "generic"],
+    ["The system says you're booked for Friday.", "book"],
   ])("treats %j as a %s claim", (sentence, kind) => {
     expect(classify(sentence)).toBe(kind);
   });
@@ -56,6 +66,9 @@ describe("classify", () => {
     "Would you like me to move it?",
     "Once it's confirmed, I'll let you know.",
     "The booking tool reported success, but I don't have a verified check yet, so I can't say it's confirmed.",
+    "The booking system said it moved your cleaning, but our records still show Tuesday at 9:30 AM.",
+    "The system reported the move went through, however the records disagree.",
+    "I tried to move you to Friday at 1 PM.",
   ])("does not treat %j as a claim", (sentence) => {
     expect(classify(sentence)).toBe("none");
   });
@@ -66,6 +79,10 @@ describe("classify", () => {
 
   it("reads times with AM and PM", () => {
     expect(mentionedTimes("between 9 AM and 2:30 p.m., or 12 PM")).toEqual([540, 870, 720]);
+  });
+
+  it("reads calendar dates", () => {
+    expect(mentionedDates("Tuesday, December 15th at 10 AM or January 2")).toEqual(["12-15", "01-02"]);
   });
 });
 
@@ -154,12 +171,22 @@ describe("ClaimGate", () => {
     expect(gate.check("T1", "Sam, you're booked for 10 AM.", [sam, failed], 2).allow).toBe(true);
   });
 
-  it("only lets a generic claim through after a verified change in the same turn", () => {
+  it("lets a generic claim through only in the turn of a verified change or the next one", () => {
     const { api, verifier, gate, ledger } = world();
     const slot = ledger.openings("T1", { day: "tuesday" })[0]!;
     const r = verifier.checkBook("T1", 1, "Ana Lima", slot, api.book("T1", "Ana Lima", slot, "check-up"));
     expect(gate.check("T1", "You're all set.", [r], 1).allow).toBe(true);
-    expect(gate.check("T1", "You're all set.", [r], 2).allow).toBe(false);
+    expect(gate.check("T1", "You're all set, Ana. Have a great day!", [r], 2).allow).toBe(true);
+    expect(gate.check("T1", "You're all set.", [r], 3).allow).toBe(false);
+  });
+
+  it("checks a calendar date as well as the weekday and time", () => {
+    const { api, verifier, gate, ledger } = world();
+    const slot = ledger.openings("T1", { day: "tuesday", after: "10:00" })[0]!;
+    const r = verifier.checkBook("T1", 1, "Ana Lima", slot, api.book("T1", "Ana Lima", slot, "check-up"));
+    const when = describeSlot(slot); // "Tuesday, December 8 at 10 AM"
+    expect(gate.check("T1", `You're booked for ${when}.`, [r], 1).allow).toBe(true);
+    expect(gate.check("T1", `You're booked for ${when.replace("December 8", "December 15")}.`, [r], 1).allow).toBe(false);
   });
 });
 
@@ -180,6 +207,17 @@ describe("claims within one reply", () => {
     expect(allowed("Sam is booked for 10 AM and 4 PM.")).toBe(false);
     expect(allowed("Sam is booked for 10 AM, would you like to move it to 4 PM?")).toBe(true);
     expect(allowed("Ana is booked for Friday, December 11 at 4 PM.")).toBe(false);
+  });
+
+  it("reads both ends of a move without the word from", () => {
+    const { api, verifier, ledger, gate } = world();
+    const seen = verifier.lookup("T1", 1, "Sam Rivera");
+    const old = seen.observed[0]!;
+    const slot = ledger.openings("T1", { day: "friday", after: "14:00" })[0]!;
+    const moved = verifier.checkMove("T1", 2, old.id, slot, api.move("T1", old.id, slot), old.slot);
+    const to = describeSlot(slot).replace(/, \w+ \d+ at/, " at");
+    expect(gate.check("T1", `I've moved your 10 AM cleaning to ${to}.`, [moved], 2).allow).toBe(true);
+    expect(gate.check("T1", `I've moved your 9 AM cleaning to ${to}.`, [moved], 2).allow).toBe(false);
   });
 
   it("checks both ends of a move and retires receipts for the old slot", () => {
@@ -210,5 +248,69 @@ describe("claims within one reply", () => {
     const failed = verifier.checkBook("T1", 1, "Jo", slot, api.book("T1", "Jo", slot, "visit"));
     expect(gate.check("T1", "You're booked.", [r, failed], 1).allow).toBe(false);
     expect(gate.check("T1", "It went through.", [r, failed], 1).allow).toBe(false);
+  });
+});
+
+describe("after a change fails its check", () => {
+  /** Sam's cleaning, moved by a booking system that stores it one slot late. */
+  function wrongSlotMove() {
+    const w = world();
+    const seen = w.verifier.lookup("T1", 1, "Sam Rivera");
+    const old = seen.observed[0]!;
+    w.sql.run(`UPDATE calls SET chaos = 1, chaos_seq = 1 WHERE id = 'T1'`); // next fault: wrong slot
+    const asked = w.ledger.openings("T1", { day: "friday", after: "13:00" })[0]!;
+    const moved = w.verifier.checkMove("T1", 2, old.id, asked, w.api.move("T1", old.id, asked), old.slot);
+    const landed = w.ledger.get("T1", old.id)!.slot;
+    const short = (slot: string) => describeSlot(slot).replace(/, \w+ \d+ at/, " at");
+    return { ...w, receipts: [seen, moved], moved, asked: short(asked), landed: short(landed), landedFull: describeSlot(landed) };
+  }
+
+  it("blocks paraphrased confirmations of the slot that was asked for", () => {
+    const { gate, receipts, moved, asked, landedFull } = wrongSlotMove();
+    expect(moved.verdict).toBe("failed");
+    for (const said of [
+      `Your appointment is now ${asked}.`,
+      `Your cleaning has been changed to ${asked}.`,
+      `I've updated your appointment to ${asked}.`,
+      `I've got you on ${asked}.`,
+      `Your new appointment time is ${asked}.`,
+      `See you ${asked}!`,
+      `Success, your cleaning is on ${asked}.`,
+      `I was able to move your cleaning to ${asked}.`,
+      `Great news: ${asked}.`,
+      `${asked}, see you then.`,
+    ]) {
+      const d = gate.check("T1", said, receipts, 2);
+      expect(d.allow, said).toBe(false);
+      expect(d.spoken).toBe(`${CORRECTION} Our records show the appointment on ${landedFull}.`);
+    }
+    // In a later turn too.
+    expect(gate.check("T1", `See you ${asked}!`, receipts, 3).allow).toBe(false);
+  });
+
+  it("lets the truth through: questions, failures, reports and where it really landed", () => {
+    const { gate, receipts, asked, landed } = wrongSlotMove();
+    for (const said of [
+      `Would you like me to try ${asked} again?`,
+      `The move to ${asked} didn't go through.`,
+      `I tried to move you to ${asked}, but the records show ${landed}.`,
+      `The booking system said it moved you to ${asked}, but our records show ${landed}.`,
+      `Your cleaning is now at ${landed.replace(/^\w+ at /, "")}.`,
+      `Our records show ${landed}, not ${asked.replace(/^\w+ at /, "")}.`,
+      `${asked} is still open if you want it.`,
+    ]) {
+      expect(gate.check("T1", said, receipts, 2).allow, said).toBe(true);
+    }
+  });
+
+  it("says what the records show in place of a false move confirmation after a dropped move", () => {
+    const { sql, api, verifier, ledger, gate } = world();
+    const seen = verifier.lookup("T1", 1, "Sam Rivera");
+    sql.run(`UPDATE calls SET chaos = 1 WHERE id = 'T1'`); // next fault: dropped
+    const slot = ledger.openings("T1", { day: "friday" })[0]!;
+    const moved = verifier.checkMove("T1", 2, "B-1001", slot, api.move("T1", "B-1001", slot), seen.observed[0]!.slot);
+    const d = gate.check("T1", "Done! I've moved your cleaning.", [seen, moved], 2);
+    expect(d.allow).toBe(false);
+    expect(d.spoken).toBe(`${CORRECTION} Our records show the appointment on ${describeSlot(seen.observed[0]!.slot)}.`);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CallSession, receiptCode, SentenceSplitter } from "../src/agent";
-import { BLOCKED_LINE } from "../src/gate";
+import { CORRECTION } from "../src/gate";
 import type { ChatMessage, Llm, LlmEvent, ToolSpec } from "../src/llm";
 import { memorySql, MONDAY } from "./helpers";
 
@@ -113,7 +113,7 @@ describe("CallSession", () => {
     await session.handle(JSON.stringify({ type: "dtmf", digit: "9" }));
     expect(spoken()).toMatch(/^Test mode on\./);
     await say("Book me a cleaning on Tuesday. Ana Lima.");
-    expect(spoken()).toContain(BLOCKED_LINE);
+    expect(spoken()).toContain(`${CORRECTION} That booking isn't in our records.`);
     expect(spoken()).not.toMatch(/You're booked/);
     expect(sql.all(`SELECT kind, decision FROM gate`)).toEqual([{ kind: "book", decision: "blocked" }]);
     expect(sql.all(`SELECT verdict FROM receipts WHERE kind = 'book'`)).toEqual([{ verdict: "failed" }]);
@@ -130,10 +130,11 @@ describe("CallSession", () => {
     await session.handle(JSON.stringify({ type: "dtmf", digit: "8" }));
     expect(spoken()).toMatch(/Blind mode on\./);
     await say("Book me a cleaning on Tuesday. Ana Lima.");
-    expect(spoken()).toContain(BLOCKED_LINE);
-    expect(spoken().split(BLOCKED_LINE)).toHaveLength(2); // said once, though two sentences were stopped
+    const correction = `${CORRECTION} That booking isn't in our records.`;
+    expect(spoken()).toContain(correction);
+    expect(spoken().split(correction)).toHaveLength(2); // said once, though two sentences were stopped
     expect(sql.all(`SELECT decision, spoken FROM gate`)).toEqual([
-      { decision: "blocked", spoken: BLOCKED_LINE },
+      { decision: "blocked", spoken: correction },
       { decision: "blocked", spoken: "" },
     ]);
     expect(sql.all(`SELECT verdict FROM receipts WHERE kind = 'book'`)).toEqual([{ verdict: "failed" }]);
@@ -163,7 +164,8 @@ describe("CallSession", () => {
     const { sql, spoken, session, say } = await startCall(llm);
     for (const digit of ["9", "8"]) await session.handle(JSON.stringify({ type: "dtmf", digit }));
     await say("Yes, please go ahead.");
-    expect(spoken()).toContain(BLOCKED_LINE);
+    // The appointment never moved or cancelled, and the caller hears where it still is.
+    expect(spoken()).toMatch(new RegExp(`${CORRECTION} Our records show the appointment on Wednesday, December 9 at 10 AM\\.`));
     expect(spoken()).not.toContain(reply);
     expect(sql.all("SELECT kind, verdict FROM receipts WHERE kind != 'lookup'")).toEqual([{ kind: op, verdict: "failed" }]);
     expect(sql.all("SELECT kind, decision FROM gate")).toEqual([{ kind: op, decision: "blocked" }]);

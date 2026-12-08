@@ -19,6 +19,8 @@ export interface Receipt {
   /** The patient the request named, for book receipts. */
   patient?: string;
   previousSlot?: string;
+  /** The slot a book or move asked for, whether or not it landed there. */
+  requestedSlot?: string;
   turn: number;
 }
 
@@ -32,7 +34,7 @@ export class Verifier {
       `INSERT INTO receipts (call_id, id, seq, kind, claim, api_said, observed, verdict, detail, booking_id, at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       callId, receipt.id, seq, receipt.kind, receipt.claim, receipt.apiSaid,
-      JSON.stringify({ turn: r.turn, previousSlot: r.previousSlot, bookings: receipt.observed }), receipt.verdict, receipt.detail,
+      JSON.stringify({ turn: r.turn, previousSlot: r.previousSlot, requestedSlot: r.requestedSlot, bookings: receipt.observed }), receipt.verdict, receipt.detail,
       receipt.bookingId, this.now().getTime(),
     );
     return receipt;
@@ -60,7 +62,7 @@ export class Verifier {
     }
     return this.save(callId, {
       kind: "book", claim, apiSaid: JSON.stringify(api), observed: mine, verdict, detail,
-      bookingId: exact?.id ?? byApiId?.id ?? null, patient, turn,
+      bookingId: exact?.id ?? byApiId?.id ?? null, patient, requestedSlot: slot, turn,
     });
   }
 
@@ -78,7 +80,7 @@ export class Verifier {
     } else detail = `The booking system said it moved ${bookingId}, but the records show it at ${describeSlot(now.slot)}.`;
     return this.save(callId, {
       kind: "move", claim, apiSaid: JSON.stringify(api), observed: now ? [now] : [], verdict, detail,
-      bookingId, previousSlot, turn,
+      bookingId, previousSlot, requestedSlot: newSlot, turn,
     });
   }
 
