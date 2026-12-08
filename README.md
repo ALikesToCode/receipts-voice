@@ -19,14 +19,14 @@ It matters most to clinics, salons and other small businesses that put an AI rec
 ```mermaid
 flowchart LR
   caller([Caller on a phone]) <-->|voice| cr[Twilio Conversation Relay<br/>speech to text, text to speech,<br/>barge-in, keypad]
-  cr <-->|WebSocket: prompts, interrupts, digits / text tokens| call[Call session<br/>Durable Object]
-  call <-->|streamed chat + tool calls| llm[Language model]
-  call -->|book, move, cancel| api[Booking system<br/>flaky on purpose]
+  cr <-->|WebSocket: prompts, interrupts, digits / text tokens| session[Call session<br/>Durable Object]
+  session <-->|streamed chat + tool calls| llm[Language model]
+  session -->|book, move, cancel| api[Booking system<br/>flaky on purpose]
   api --> db[(Clinic records<br/>SQLite)]
   checker[Checker] -->|reads| db
-  call -->|after each write| checker
+  session -->|after each write| checker
   checker -->|receipt: verified or failed| gate
-  call -->|each sentence before speech| gate{Claim gate}
+  session -->|each sentence before speech| gate{Claim gate}
   gate -->|backed, or replaced with what the records show| cr
   checker --> page[Public receipts page]
   gate --> page
