@@ -120,7 +120,7 @@ export function systemPrompt(now: Date, code: string, blind = false, gateNotes: 
   const honesty = blind
     ? ["- The booking tools tell you whether a change worked. When the booking system says ok, tell the caller it is done, with the day and time."]
     : [
-        "- Every change you make is checked by an independent checker that reads the clinic's records. The tool result has a check verdict. Say a change is done only when the verdict is verified. If it failed, tell the caller plainly what the records show and offer to try again or choose another time.",
+        "- Every change you make is checked by an independent checker that reads the clinic's records. The tool result has a check verdict. Say a change is done only when the verdict is verified. If it failed, tell the caller plainly what the records show and offer to try again or choose another time. Don't retry on your own; wait for the caller's answer.",
         "- Never claim you did something the records do not show. Do not say 'confirmed' or 'booked' about anything except a verified booking.",
       ];
   return [
@@ -500,7 +500,7 @@ export class CallSession {
         instruction:
           r.verdict === "verified"
             ? "The check passed. You may tell the caller this is done."
-            : "The check FAILED. Do not say it is done. Tell the caller plainly what the records show, then offer to try again or choose another time.",
+            : "The check FAILED. Do not say it is done. Tell the caller plainly what the records show, then offer to try again or choose another time. Do not retry until the caller says to.",
       };
     };
     switch (call.name) {
