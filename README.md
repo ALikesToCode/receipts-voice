@@ -4,7 +4,7 @@ A phone agent that only says "done" when the records prove it.
 
 Call Juno, the assistant at Juniper Street Dental (a made-up clinic), and ask to book, move or cancel an appointment. Every change Juno makes is checked against the clinic's records by separate code. Juno can only tell you it's done when that check passed. Each call gets a receipt code, and the receipts page shows every check.
 
-Built with Twilio Conversation Relay and Cloudflare Workers.
+Built with Twilio Conversation Relay and Cloudflare Workers. Live demo: https://receipts-voice.cserules.workers.dev
 
 For the hackathon, see the [judge instructions and submission write-up](docs/DEVPOST_SUBMISSION.md), [demo video script](docs/DEMO_VIDEO_SCRIPT.md) and [launch checklist](docs/LAUNCH_CHECKLIST.md).
 
@@ -12,16 +12,45 @@ For the hackathon, see the [judge instructions and submission write-up](docs/DEV
 
 Voice agents that take actions tend to trust their tools. The booking API returns `ok`, so the agent says "You're all set," and the caller hangs up. But real integrations sometimes return `ok` when the write never happened, or when it landed in the wrong slot. Prompting the model to "be careful" doesn't fix that, because the model only knows what the tool told it.
 
+It matters most to clinics, salons and other small businesses that put an AI receptionist in front of a scheduling system they don't control. Their callers can't see the calendar. They show up at the time they were told.
+
 ## How it works
+
+```mermaid
+flowchart LR
+  caller([Caller on a phone]) <-->|voice| cr[Twilio Conversation Relay<br/>speech to text, text to speech,<br/>barge-in, keypad]
+  cr <-->|WebSocket: prompts, interrupts, digits / text tokens| call[Call session<br/>Durable Object]
+  call <-->|streamed chat + tool calls| llm[Language model]
+  call -->|book, move, cancel| api[Booking system<br/>flaky on purpose]
+  api --> db[(Clinic records<br/>SQLite)]
+  checker[Checker] -->|reads| db
+  call -->|after each write| checker
+  checker -->|receipt: verified or failed| gate
+  call -->|each sentence before speech| gate{Claim gate}
+  gate -->|backed, or replaced with what the records show| cr
+  checker --> page[Public receipts page]
+  gate --> page
+```
+
 
 1. **Conversation Relay** turns the call into text and back into speech. The Worker gets each caller turn over a WebSocket.
 2. **The model** (any OpenAI-compatible chat API) uses tools to find openings and to book, move and cancel.
 3. **The booking system** it calls behaves like a flaky real integration: it can report success when the write did not happen.
 4. **The checker** runs after every change. It reads the clinic's records itself and writes a receipt, verified or failed. For a booking it checks the returned ID against the requested patient and slot. The model gets the verdict in the tool result.
-5. **The claim gate** checks each proposed sentence before sending it to Twilio. A recognized claim such as booked, moved, cancelled or "all set" goes through only if a verified receipt backs it, for the same patient, day and time, and the records still agree. Otherwise the caller hears a plain correction instead, and the model is told which sentence was stopped.
+5. **The claim gate** checks each proposed sentence before sending it to Twilio. A recognized claim such as booked, moved, cancelled or "all set" goes through only if a verified receipt backs it, for the same patient, day and time, and the records still agree. Otherwise the caller hears a correction that says where the records show the appointment, and the model is told which sentence was stopped. After a change fails its check, any plain statement of the slot it asked for counts as a claim too, so "See you Friday at 1 PM" can't slip past on wording alone.
 6. **The receipts page** for each call shows the transcript, each check, each blocked claim and each fault that chaos mode injected.
 
 So there are two layers. The model is told the truth, and the gate stops a false "done" even if the model ignores the truth or never saw it.
+
+### On the phone
+
+- Twilio's greeting plays while the WebSocket connects, and it can be interrupted by speech.
+- Model text streams out a sentence at a time. Each sentence goes through the gate as soon as it is complete, while the next one is still being written.
+- When the caller talks over Juno, the reply in progress stops. The model's history keeps only the words Twilio reports the caller heard.
+- If the model sends nothing for 10 seconds, Juno says so and asks the caller to repeat. A model error gets a spoken apology, never silence.
+- Keypad presses (9 and 8) are acknowledged after the current reply, not in the middle of it.
+- Juno hangs up only after the goodbye has had time to play. If the caller speaks first, the call stays open. Calls end after ten minutes to protect the demo's credit.
+- The TwiML names the voice (ElevenLabs), speech recognition (Deepgram) and hints for the clinic and test names.
 
 ## Try it on a call
 
@@ -96,7 +125,7 @@ The tests cover:
 ## Limits
 
 - One Durable Object holds every call. That is fine for a demo, not for a real clinic.
-- Claim detection is pattern-based and English-only. It judges each clause on its own, so "Don't worry, you're booked" still counts as a claim, but a phrasing it has no pattern for can slip past. The model still gets the checker's verdict in that case, so the gate is the second layer, not the only one.
+- Claim detection is pattern-based and English-only. It judges each clause on its own, so "Don't worry, you're booked" still counts as a claim. After a failed change it also stops any plain restatement of the requested slot, whatever the verb. A claim with no slot and a phrasing it has no pattern for can still slip past. The model still gets the checker's verdict in that case, so the gate is the second layer, not the only one.
 - The clinic runs on US Eastern time, Monday to Saturday, 9 AM to 5 PM.
 
 ## Code map
