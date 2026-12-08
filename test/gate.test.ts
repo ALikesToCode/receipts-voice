@@ -286,6 +286,10 @@ describe("claims within one reply", () => {
     expect(gate.check("T1", "Your 4 PM appointment is off the calendar.", [r], 1).allow).toBe(false);
     expect(gate.check("T1", "Your 10 AM appointment is off the calendar.", [r], 1).allow).toBe(true);
     expect(gate.check("T1", "All done.", [r], 1).allow).toBe(true);
+    // "Today" here is about the call, not the appointment.
+    for (const said of ["I've cancelled that for you today, Sam.", "Your cleaning has been cancelled today.", "All done for today, Sam!"]) {
+      expect(gate.check("T1", said, [r], 1).allow, said).toBe(true);
+    }
   });
 
   it("does not let an unrelated success certify a later failed change in the same turn", () => {

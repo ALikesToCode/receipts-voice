@@ -281,7 +281,10 @@ export class ClaimGate {
   /** "Tomorrow" and "today" checked as the clinic's actual dates, e.g. "Tuesday, December 8". */
   private resolveRelative(sentence: string): string {
     const day = (offset: number) => describeSlot(slotId(addDays(this.ledger.today(), offset), 0)).split(" at ")[0]!;
-    return sentence.replace(/\btomorrow\b/gi, () => day(1)).replace(/\btoday\b/gi, () => day(0));
+    // "All done for today" is about the call, not the appointment: "today" is a date
+    // only when a time follows it ("today at 3 PM", "today afternoon at 3").
+    return sentence.replace(/\btomorrow\b/gi, () => day(1))
+      .replace(/\btoday(?=(?:,? (?:morning|afternoon|evening))?,? at \d)/gi, () => day(0));
   }
 
   check(callId: string, spokenSentence: string, receipts: Receipt[], turn: number): GateDecision {
