@@ -38,6 +38,8 @@ const CLAUSE_SPLIT = /[,;—]|:(?!\d)|\s(?:and|but|so|then|since|because)\s|\s(?
 // what the system said and contradicts it. Without the contrast, it still counts.
 const REPORTED = /\b(said|says|reported|reports|claimed|claims|confirms|returned|told me)\b/i;
 const CONTRAST = /\b(but|however|though|although|yet|instead)\b/i;
+// "I booked your check-up" is about a booking; "Confirmed!" may be about a move.
+const NAMES_BOOKING = /\b(?:book(?:ed|ing)?|schedul(?:e|ed)|reserv(?:e|ed))\b/i;
 // A plain statement of where a booking is now: "Your cleaning is now at 1:30 PM",
 // "You're booked for Tuesday at 9 AM". Not "has been booked" or "a new cleaning".
 const STATUS = /\b(?:is|are|'s|'re)(?: still| now| currently)?(?: booked| scheduled| set)? (?:for|on|at)\b/i;
@@ -314,12 +316,13 @@ export class ClaimGate {
     const named = mentionedPatients(sentence, [...known]).map((n) => n.toLowerCase());
     // A change that failed this turn speaks against any claim of the same kind, and against
     // a booking claim too: "Confirmed!" right after a failed move is about the move.
+    // A move that worked answers "Confirmed!", but not "I booked your check-up".
     // A claim with no time ("Confirmed!", "Yes, it's moved") answers about the latest
     // change, which may have been made in the turn before.
     const earliest = mentionsWhen(sentence) ? turn : turn - 1;
     const latest = receipts.findLast((r) => {
       if (r.kind === "lookup" || r.turn < earliest) return false;
-      if (kind !== "generic" && r.kind !== kind && !(kind === "book" && (r.kind === "move" || r.verdict === "failed"))) return false;
+      if (kind !== "generic" && r.kind !== kind && !(kind === "book" && (r.verdict === "failed" || (r.kind === "move" && !NAMES_BOOKING.test(sentence))))) return false;
       const patient = r.patient ?? r.observed.find((b) => b.id === r.bookingId)?.patient;
       return !named.length || (patient && named.includes(patient.toLowerCase()));
     });

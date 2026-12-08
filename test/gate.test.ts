@@ -427,6 +427,20 @@ describe("after a change fails its check", () => {
     expect(gate.check("T1", `You’re booked for ${landed}.`, receipts, 2).allow).toBe(true);
   });
 
+  it("does not let a move that worked back a booking that failed in the same turn", () => {
+    const { sql, api, verifier, ledger, gate } = world();
+    const seen = verifier.lookup("T1", 1, "Sam Rivera");
+    const slot = ledger.openings("T1", { day: "friday", after: "13:00" })[0]!;
+    sql.run(`UPDATE calls SET chaos = 1 WHERE id = 'T1'`); // next fault: dropped
+    const booked = verifier.checkBook("T1", 2, "Sam Rivera", slot, api.book("T1", "Sam Rivera", slot, "check-up"));
+    sql.run(`UPDATE calls SET chaos = 0 WHERE id = 'T1'`);
+    const moved = verifier.checkMove("T1", 2, "B-1001", slot, api.move("T1", "B-1001", slot), seen.observed[0]!.slot);
+    expect([booked.verdict, moved.verdict]).toEqual(["failed", "verified"]);
+    const when = describeSlot(slot).replace(/, \w+ \d+ at/, " at");
+    expect(gate.check("T1", `I booked your check-up for ${when}.`, [seen, booked, moved], 2).allow).toBe(false);
+    expect(gate.check("T1", `Your check-up is scheduled for ${when}.`, [seen, booked, moved], 2).allow).toBe(false);
+  });
+
   it("says what the records show in place of a false move confirmation after a dropped move", () => {
     const { sql, api, verifier, ledger, gate } = world();
     const seen = verifier.lookup("T1", 1, "Sam Rivera");
