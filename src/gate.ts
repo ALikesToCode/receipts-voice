@@ -38,8 +38,14 @@ const CLAUSE_SPLIT = /[,;—]|:(?!\d)|\s(?:and|but|so|then|since|because)\s|\s(?
 // what the system said and contradicts it. Without the contrast, it still counts.
 const REPORTED = /\b(said|says|reported|reports|claimed|claims|confirms|returned|told me)\b/i;
 const CONTRAST = /\b(but|however|though|although|yet|instead)\b/i;
-const TODAY_AS_DATE =
-  /\btoday(?=(?:,? (?:morning|afternoon|evening))?,? at \d)|(?<=\d(?::\d\d)?(?: ?[ap]\.?m\.?)?,? )today\b|(?<=\b(?:is|are|'s|'re|’s|’re)(?: still| now)? )today\b/gi;
+const TODAY_AS_DATE = new RegExp([
+  "\\btoday(?=(?:,? (?:morning|afternoon|evening))?,? at \\d)", // "today at 3 PM"
+  "\\btoday(?=,? (?:morning|afternoon|evening)\\b)", // "today afternoon"
+  "(?<=\\d(?::\\d\\d)?(?: ?[ap]\\.?m\\.?)?,? )today\\b", // "3 PM today"
+  "(?<=\\b(?:is|are|'s|'re|’s|’re)(?: still| now)? )today\\b", // "Your appointment is today"
+  // "booked for today", but not "all set for today"
+  "(?<=\\b(?:booked|scheduled|reserved|down|moved|rescheduled|changed|switched) (?:for|to|on) )today\\b",
+].join("|"), "gi");
 // "I booked your check-up" is about a booking; "Confirmed!" may be about a move.
 const NAMES_BOOKING = /\b(?:book(?:ed|ing)?|schedul(?:e|ed)|reserv(?:e|ed))\b/i;
 // A plain statement of where a booking is now: "Your cleaning is now at 1:30 PM",
